@@ -1,0 +1,95 @@
+name: Kaser Tube Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, like v0.1.0'
+        required: true
+        default: 'v0.1.0'
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set version from tag
+        run: |
+          ver="${{ github.event.inputs.tag }}"
+          ver="${ver#v}"
+          echo "version: $ver"
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$ver\"/" src-tauri/tauri.conf.json
+          grep '"version"' src-tauri/tauri.conf.json | head -1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: npm install
+        run: npm install --no-audit --no-fund
+
+      - name: Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Tauri Android init and icons
+        run: |
+          npx tauri icon app-icon.png
+          npx tauri android init --ci
+
+      - name: Build APK (arm64)
+        env:
+          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: npx tauri android build --apk --target aarch64 --ci
+
+      - name: Sign APK
+        env:
+          TUBE_KEYSTORE_B64: ${{ secrets.TUBE_KEYSTORE_B64 }}
+          TUBE_KEYSTORE_PASSWORD: ${{ secrets.TUBE_KEYSTORE_PASSWORD }}
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME/build-tools"/*/ | sort -V | tail -1)
+          unsigned=$(find src-tauri/gen/android -name "*-unsigned.apk" | head -1)
+          echo "unsigned apk: $unsigned"
+          mkdir -p out
+          "$BT/zipalign" -p -f 4 "$unsigned" out/aligned.apk
+          echo -n "$TUBE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tube.keystore"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/tube.keystore" --ks-pass "pass:$TUBE_KEYSTORE_PASSWORD" out/aligned.apk
+          "$BT/apksigner" verify --print-certs out/aligned.apk
+          mv out/aligned.apk "out/KaserTube-Android-arm64.apk"
+          ls -la out/
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.event.inputs.tag }}" \
+            --title "Kaser Tube ${{ github.event.inputs.tag }}" \
+            --notes "Kaser Tube ${{ github.event.inputs.tag }} - Android arm64 APK" \
+            out/KaserTube-Android-arm64.apk
