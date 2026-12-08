@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Kaser Tube</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="logo"><span class="logo-mark">▶</span> Kaser Tube</div>
+    <form id="searchForm"><input id="q" type="search" placeholder="ابحث" enterkeyhint="search" autocomplete="off"></form>
+  </header>
+  <main id="view"></main>
+  <nav id="tabs">
+    <button data-tab="home" class="on">الرئيسية</button>
+    <button data-tab="search">البحث</button>
+    <button data-tab="history">السجل</button>
+    <button data-tab="settings">الإعدادات</button>
+  </nav>
+</div>
+
+<section id="watch" class="hidden">
+  <div id="player">
+    <iframe id="yt" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <div id="gl" class="strip left"></div>
+    <div id="gr" class="strip right"></div>
+    <div id="hud" class="hidden"></div>
+    <button id="back" aria-label="رجوع">‹</button>
+  </div>
+  <div id="info"></div>
+</section>
+
+<div id="dim"></div>
+<div id="toast" class="hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>
