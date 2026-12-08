@@ -64,9 +64,11 @@ jobs:
           npx tauri android init --ci
 
       - name: Build APK (arm64)
-        env:
-          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: npx tauri android build --apk --target aarch64 --ci
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK_HOME=$NDK_HOME"
+          ls "$NDK_HOME" | head -3
+          npx tauri android build --apk --target aarch64 --ci
 
       - name: Sign APK
         env:
