@@ -4,5 +4,8 @@
   "version": "0.1.0",
   "devDependencies": {
     "@tauri-apps/cli": "^2"
+  },
+  "scripts": {
+    "tauri": "tauri"
   }
 }
