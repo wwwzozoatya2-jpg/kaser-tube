@@ -388,15 +388,24 @@ fn oauth_set_token(
     Ok(json!({ "signed_in": true, "expires_in": (t.expires_at - now_secs()).max(0) }))
 }
 
+/// Reports the account as signed in only while it can actually be used: a live access token, or a
+/// refresh token that can mint one. A token file left over from an expired session is not signed in.
 #[tauri::command]
 fn oauth_status(app: tauri::AppHandle) -> Value {
+    let now = now_secs();
     match load_tokens(&app) {
-        Some(t) => json!({
-            "signed_in": !t.access.is_empty() || !t.refresh.is_empty(),
-            "scope": t.scope,
-            "expires_in": (t.expires_at - now_secs()).max(0)
-        }),
-        None => json!({ "signed_in": false, "scope": "", "expires_in": 0 }),
+        Some(t) => {
+            let live = !t.access.is_empty() && t.expires_at > now;
+            let can_refresh = !t.refresh.is_empty();
+            json!({
+                "signed_in": live || can_refresh,
+                "live": live,
+                "has_refresh": can_refresh,
+                "scope": t.scope,
+                "expires_in": if live { (t.expires_at - now).max(0) } else { 0 }
+            })
+        }
+        None => json!({ "signed_in": false, "live": false, "has_refresh": false, "scope": "", "expires_in": 0 }),
     }
 }
 
