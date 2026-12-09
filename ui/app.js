@@ -282,18 +282,52 @@
     return list.map((v) => {
       const d = dur(v.duration) || (v.dur ? clock(v.dur) : '');
       const pct = opts.progress && v.dur > 0 && v.pos > 0 ? Math.min(100, (v.pos / v.dur) * 100) : 0;
-      return '<a class="card' + (opts.row ? ' row' : '') + '" data-id="' + esc(v.id) + '">' +
+      const age = ago(v.published) || '';
+      const initial = String(v.channel || '?').trim().charAt(0) || '?';
+      return '<a class="card" data-id="' + esc(v.id) + '">' +
         '<div class="thumb">' + (v.thumb
           ? '<img loading="lazy" src="' + esc(v.thumb) + '" alt="" onerror="this.remove()">'
           : '<div class="ph">▶</div>') +
         (d ? '<span class="dur">' + d + '</span>' : '') +
         (pct ? '<span class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></span>' : '') + '</div>' +
-        '<div class="t">' + esc(v.title) + '</div><div class="m">' + esc(v.channel) +
-        (views(v.views) ? ' · ' + views(v.views) : '') + (ago(v.published) ? ' · ' + ago(v.published) : '') +
-        (opts.progress && v.pos > 0 ? ' · وقفت عند ' + clock(v.pos) : '') + '</div>' +
-        (opts.remove ? '<button class="x" data-remove="' + esc(v.id) + '" aria-label="حذف">✕</button>' : '') +
-        '</a>';
+        '<div class="cbody"><div class="cav">' + esc(initial) + '</div><div class="ctxt">' +
+        '<div class="t">' + esc(v.title) + '</div>' +
+        '<div class="m" data-chmeta="' + esc(v.channelId || '') + '" data-age="' + esc(age) + '">' + esc(v.channel) +
+        (views(v.views) ? ' · ' + views(v.views) : '') + (age ? ' · ' + age : '') + '</div>' +
+        (opts.progress && v.pos > 0 ? '<div class="m">وقفت عند ' + clock(v.pos) + '</div>' : '') +
+        '</div>' + (opts.remove
+          ? '<button class="x" data-remove="' + esc(v.id) + '" aria-label="حذف">✕</button>'
+          : '<span class="cdots">⋮</span>') +
+        '</div></a>';
     }).join('');
+  }
+  function subsShort(n) {
+    n = +n || 0;
+    if (!n) return '';
+    if (n >= 1e6) return String((n / 1e6).toFixed(1)).replace(/\.0$/, '') + ' مليون';
+    if (n >= 1e3) return String((n / 1e3).toFixed(1)).replace(/\.0$/, '') + ' ألف';
+    return String(n);
+  }
+  function channelLine(c) {
+    const h = c.handle ? (c.handle.charAt(0) === '@' ? c.handle : '@' + c.handle) : (c.title || '');
+    const s = subsShort(c.subs);
+    return h + (s ? ' · ' + s : '');
+  }
+  function fillChannelMeta() {
+    const els = Array.from(document.querySelectorAll('[data-chmeta]'));
+    const ids = [];
+    els.forEach((e) => { const v = e.getAttribute('data-chmeta'); if (v && ids.indexOf(v) < 0) ids.push(v); });
+    if (!invoke || !ids.length) return;
+    invoke('channel_info', { key: store.key, ids: ids.slice(0, 50).join(',') }).then((r) => {
+      const map = {};
+      ((r && r.items) || []).forEach((c) => { map[c.id] = c; });
+      document.querySelectorAll('[data-chmeta]').forEach((el) => {
+        const c = map[el.getAttribute('data-chmeta')];
+        if (!c) return;
+        const age = el.getAttribute('data-age') || '';
+        el.textContent = channelLine(c) + (age ? ' · ' + age : '');
+      });
+    }).catch(() => {});
   }
   function section(title, body, sub) {
     return '<div class="sec"><div class="sec-h">' + esc(title) + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</div>' + body + '</div>';
@@ -399,7 +433,7 @@
     $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
   }
 
-  const APP_VER = '0.5.0';
+  const APP_VER = '0.6.0';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -688,14 +722,178 @@
   function setTab(t) {
     tab = t;
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+    const ch = $('#chips');
+    if (ch) ch.classList.toggle('hidden', t !== 'home');
+    const sf = $('#searchForm');
+    if (sf && t !== 'search') sf.classList.add('hidden');
     if (t === 'home') { load('home'); }
-    else if (t === 'foryou') forYou();
-    else if (t === 'search') { items = []; renderSearch(); if (lastQuery) load('search'); }
-    else if (t === 'history') renderHistory();
-    else renderSettings();
+    else if (t === 'shorts') shorts();
+    else if (t === 'subs') subsFeed();
+    else if (t === 'you') renderYou();
+    else if (t === 'create') openCreate();
+  }
+
+  // ---- shorts: no Shorts API, so this is the short-video slice of a normal search ----
+  async function shorts() {
+    if (!invoke) { view.innerHTML = '<div class="err">التطبيق لازم يشتغل داخل Kaser Tube.</div>'; return; }
+    view.innerHTML = '<div class="empty">بجيب شورتس…</div>';
+    try {
+      const r = await invoke('search', { key: store.key, query: '#shorts', page: null });
+      const list = (r.items || []).filter((v) => { const d = secs(v.duration); return d > 0 && d <= 70; });
+      items = list;
+      view.innerHTML = list.length
+        ? '<div class="sgrid">' + list.map((v) => '<a class="scard" data-id="' + esc(v.id) + '">' +
+            '<div class="st"><img loading="lazy" src="' + esc(v.thumb) + '" alt="" onerror="this.remove()">' +
+            (dur(v.duration) ? '<span class="dur">' + dur(v.duration) + '</span>' : '') + '</div>' +
+            '<div class="t">' + esc(v.title) + '</div></a>').join('') + '</div>'
+        : '<div class="empty">مفيش شورتس في النتايج دلوقتي. جرّب تاني بعد شوية.</div>';
+    } catch (e) {
+      view.innerHTML = '<div class="err">' + esc(errText(e)).replace(/\n/g, '<br>') + '</div>';
+    }
+  }
+
+  // ---- subscriptions feed: his channels, newest uploads first ----
+  let subsBusy = false;
+  async function subsFeed() {
+    if (!invoke) { view.innerHTML = '<div class="err">التطبيق لازم يشتغل داخل Kaser Tube.</div>'; return; }
+    if (subsBusy) return;
+    if (!acctSigned) {
+      view.innerHTML = '<div class="empty">الاشتراكات محتاجة تسجيل دخول. من "انت" سجّل دخول بجوجل، وبعدها هتلاقي جديد قنواتك هنا.</div>';
+      return;
+    }
+    subsBusy = true;
+    view.innerHTML = '<div class="empty">بجيب جديد قنواتك…</div>';
+    try {
+      const r = await invoke('subs_list', { clientId: store.clientId });
+      const chs = (r.items || []).map((c) => c.channelId).filter(Boolean).slice(0, 12);
+      if (!chs.length) { view.innerHTML = '<div class="empty">مشترك في ولا قناة لسه.</div>'; return; }
+      const seen = {};
+      const pool = [];
+      for (const c of chs) {
+        try {
+          const u = await invoke('channel_uploads', { key: store.key, channelId: c });
+          (u.items || []).slice(0, 4).forEach((v) => { if (v.id && !seen[v.id]) { seen[v.id] = 1; pool.push(v); } });
+        } catch (e) {}
+      }
+      pool.sort((a, b) => new Date(b.published || 0) - new Date(a.published || 0));
+      items = pool.slice(0, 30);
+      view.innerHTML = items.length ? section('جديد من قنواتك', cards(items), String(items.length))
+        : '<div class="empty">مفيش جديد من قنواتك دلوقتي.</div>';
+      fillChannelMeta();
+    } catch (e) {
+      view.innerHTML = '<div class="err">' + esc(errText(e)).replace(/\n/g, '<br>') + '</div>';
+    } finally {
+      subsBusy = false;
+    }
+  }
+
+  // ---- "انت": account, liked, playlists, history ----
+  function renderYou() {
+    const h = histLoad();
+    view.innerHTML =
+      section('الحساب', '<div class="setcard"><div id="acctBody"><p class="muted">بتحقق…</p></div></div>') +
+      section('فيديوهات عجبتني', '<div id="likedBox"><p class="muted">بجيب…</p></div>') +
+      section('قوائم التشغيل', '<div id="plBox"><p class="muted">بجيب…</p></div>') +
+      section('السجل', h.length
+        ? cards(h.slice(0, 12), { progress: true, remove: true }) + '<button class="link" id="clearHist">امسح السجل كله</button>'
+        : '<div class="empty">السجل فاضي. بيتحفظ على الجهاز بس.</div>') +
+      '<button class="btn wide ghost" id="goSettings">الإعدادات</button>';
+    renderAcct();
+    const c = $('#clearHist');
+    if (c) c.onclick = () => ask('تمسح السجل كله من الجهاز؟', 'امسح', () => { histClear(); renderYou(); toast('اتمسح'); });
+    const g = $('#goSettings');
+    if (g) g.onclick = () => renderSettings();
+    fillChannelMeta();
+    if (!acctSigned) {
+      $('#likedBox').innerHTML = '<p class="muted">محتاجة تسجيل دخول.</p>';
+      $('#plBox').innerHTML = '<p class="muted">محتاجة تسجيل دخول.</p>';
+      return;
+    }
+    invoke('liked_videos', { clientId: store.clientId }).then((r) => {
+      const list = (r && r.items) || [];
+      const box = $('#likedBox');
+      if (!box) return;
+      box.innerHTML = list.length ? cards(list.slice(0, 12)) : '<p class="muted">مفيش فيديوهات عملتلها لايك لسه.</p>';
+      fillChannelMeta();
+    }).catch((e) => {
+      const box = $('#likedBox');
+      if (box) box.innerHTML = '<p class="muted">' + esc(errText(e)).split('\n')[0] + '</p>';
+    });
+    invoke('playlists_list', { clientId: store.clientId }).then((r) => {
+      const list = (r && r.items) || [];
+      const box = $('#plBox');
+      if (!box) return;
+      box.innerHTML = list.length
+        ? list.map((p) => '<a class="plrow" data-pl="' + esc(p.id) + '"><span class="plt">' + esc(p.title) + '</span><span class="plc">' + esc(String(p.count || 0)) + ' فيديو</span></a>').join('')
+        : '<p class="muted">مفيش قوائم تشغيل.</p>';
+      box.querySelectorAll('[data-pl]').forEach((el) => {
+        el.onclick = () => openPlaylist(el.getAttribute('data-pl'), list.find((x) => x.id === el.getAttribute('data-pl')));
+      });
+    }).catch((e) => {
+      const box = $('#plBox');
+      if (box) box.innerHTML = '<p class="muted">' + esc(errText(e)).split('\n')[0] + '</p>';
+    });
+  }
+
+  async function openPlaylist(id, meta) {
+    view.innerHTML = '<div class="empty">بجيب ' + esc(meta ? meta.title : 'القائمة') + '…</div>';
+    try {
+      const r = await invoke('playlist_items', { key: store.key, playlistId: id });
+      const list = (r && r.items) || [];
+      items = list;
+      view.innerHTML = section(meta ? meta.title : 'قائمة', list.length ? cards(list) : '<div class="empty">القائمة فاضية.</div>') +
+        '<button class="btn wide ghost" id="backYou">رجوع</button>';
+      fillChannelMeta();
+      const b = $('#backYou');
+      if (b) b.onclick = () => renderYou();
+    } catch (e) {
+      view.innerHTML = '<div class="err">' + esc(errText(e)).replace(/\n/g, '<br>') + '</div>';
+    }
+  }
+
+  // ---- the plus in the middle: honest, no fake upload ----
+  function openCreate() {
+    setTab('home');
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === 'home'));
+    ask('الرفع من التطبيق مش متاح: يوتيوب مش بتسمح بالرفع من تطبيق طرف تالت غير بملف الفيديو كامل وحصة كبيرة. ترفع من تطبيق يوتيوب الرسمي، وبعدها الفيديو بيظهر هنا عادي.', 'تمام', null);
+  }
+
+  // ---- the chip row ----
+  function chipGo(name, el) {
+    document.querySelectorAll('#chips .chip').forEach((c) => c.classList.toggle('on', c === el));
+    if (name === 'home') { load('home'); return; }
+    if (name === 'more') {
+      ask('فيه تصنيفات تانية كتير. أقرب حاجة دلوقتي: ابحث بالكلمة اللي عايزها من زرار البحث فوق.', 'تمام', null);
+      return;
+    }
+    const map = { music: 'موسيقى', live: 'بث مباشر', podcast: 'بودكاست' };
+    lastQuery = map[name] || name;
+    const q = $('#q');
+    if (q) q.value = lastQuery;
+    items = [];
+    tab = 'search';
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.remove('on'));
+    load('search');
   }
 
   document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+  const sbBtn = $('#searchBtn');
+  if (sbBtn) sbBtn.onclick = () => {
+    const f = $('#searchForm');
+    const opening = f.classList.contains('hidden');
+    f.classList.toggle('hidden', !opening);
+    $('#chips').classList.toggle('hidden', opening || tab !== 'home');
+    if (opening) $('#q').focus();
+  };
+  const scBtn = $('#searchClose');
+  if (scBtn) scBtn.onclick = () => {
+    $('#searchForm').classList.add('hidden');
+    $('#chips').classList.toggle('hidden', tab !== 'home');
+    $('#q').blur();
+  };
+  const bellBtn = $('#bell');
+  if (bellBtn) bellBtn.onclick = () => setTab('subs');
+  document.querySelectorAll('#chips .chip').forEach((c) => (c.onclick = () => chipGo(c.dataset.chip, c)));
   $('#searchForm').onsubmit = (e) => {
     e.preventDefault();
     const q = $('#q').value.trim();
@@ -703,7 +901,8 @@
     $('#q').blur();
     lastQuery = q;
     searchRemember(q);
-    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === 'search'));
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.remove('on'));
+    $('#chips').classList.add('hidden');
     tab = 'search';
     items = [];
     load('search');
@@ -717,7 +916,7 @@
     const chip = e.target.closest('.chip');
     if (chip) { lastQuery = chip.dataset.q; $('#q').value = lastQuery; searchRemember(lastQuery); items = []; load('search'); return; }
     if (e.target.closest('#clearSearch')) { searchClear(); renderSearch(); return; }
-    const c = e.target.closest('.card');
+    const c = e.target.closest('.card, .scard');
     if (!c) return;
     const id = c.dataset.id;
     const v = items.find((x) => x.id === id) || histFind(id);
@@ -741,7 +940,13 @@
     if (!/youtube(-nocookie)?\.com$/.test(new URL(e.origin).hostname)) return;
     try {
       const d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-      if (d.event === 'onStateChange') playerState = d.info;
+      if (d.event === 'onStateChange') {
+        playerState = d.info;
+        if (d.info === 0 && relList && relList.length) {
+          const nx = relList.find((x) => x.id !== currentId);
+          if (nx) { toast('بعده: ' + (nx.title || '').slice(0, 40)); openVideo(nx.id, nx); }
+        }
+      }
       else if (d.event === 'infoDelivery' && d.info) {
         if (typeof d.info.playerState === 'number') playerState = d.info.playerState;
         if (typeof d.info.currentTime === 'number') currentTime = d.info.currentTime;
@@ -806,29 +1011,182 @@
     const saved = histFind(id);
     const resume = saved && saved.pos > 20 && (!saved.dur || saved.pos < saved.dur - 30) ? '&start=' + Math.round(saved.pos) : '';
     frame.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id) +
-      '?autoplay=1&playsinline=1&rel=0&enablejsapi=1' + resume + '&origin=' + encodeURIComponent(location.origin);
+      '?autoplay=1&playsinline=1&rel=0&fs=0&enablejsapi=1' + resume + '&origin=' + encodeURIComponent(location.origin);
     $('#watch').classList.remove('hidden');
-    $('#info').innerHTML = v ? infoHtml(v) : '';
+    setFull(false);
+    if (v) renderInfo(v); else $('#info').innerHTML = '<div class="muted">بجيب التفاصيل…</div>';
     if (v) histTouch(v);
     else if (saved) histTouch(saved);
     if (resume) toast('بيكمل من ' + clock(saved.pos));
     if (!watching) { history.pushState({ w: 1 }, ''); watching = true; }
-    if (invoke && store.key) {
+    if (invoke) {
       invoke('video', { key: store.key, id: id }).then((full) => {
-        if (full && !$('#watch').classList.contains('hidden')) { $('#info').innerHTML = infoHtml(full); histTouch(full); }
+        if (full && currentId === id && !$('#watch').classList.contains('hidden')) { renderInfo(full); histTouch(full); }
       }).catch(() => {});
     }
   }
   function infoHtml(v) {
     let act = '';
+    const d = v.description ? esc(v.description) : '';
     if (acctSigned && v && v.id) {
       act = '<div class="chips"><button class="chip" id="likeBtn">👍 لايك</button>' +
         (v.channelId ? '<button class="chip" id="subBtn" data-ch="' + esc(v.channelId) + '">اشترك</button>' : '') +
         '</div>';
     }
-    return '<h2>' + esc(v.title) + '</h2><div class="m">' + esc(v.channel) + (views(v.views) ? ' · ' + views(v.views) : '') +
+    return (v.title ? '<h2>' + esc(v.title) + '</h2>' : '') + '<div class="m">' + esc(v.channel) + (views(v.views) ? ' · ' + views(v.views) : '') +
       (ago(v.published) ? ' · ' + ago(v.published) : '') + '</div>' + act +
-      '<div class="desc">' + esc(v.description) + '</div>';
+      (d ? '<div class="desc" id="desc">' + d + '</div><button class="more" id="descMore">المزيد</button>' : '') +
+      '<div id="relWrap"></div><div id="cmtWrap"></div>';
+  }
+  function renderInfo(v) {
+    $('#info').innerHTML = infoHtml(v);
+    const more = $('#descMore');
+    if (more) more.onclick = () => {
+      const d = $('#desc');
+      const open = d.classList.toggle('open');
+      more.textContent = open ? 'أقل' : 'المزيد';
+    };
+    const chs = chaptersOf(v && v.description);
+    const wrap = $('#relWrap');
+    if (wrap && chs.length) {
+      wrap.insertAdjacentHTML('beforebegin', '<div class="sec-h">الفصول</div><div class="prow chaps">' +
+        chs.map((c) => '<button class="pchip" data-seek="' + c.sec + '">' + clock(c.sec) + ' · ' + esc(c.label) + '</button>').join('') + '</div>');
+    }
+    commentsPlaceholder();
+    loadRelated(v || {});
+  }
+  let relKey = '';
+  let relatedById = {};
+  function vrow(v) {
+    const th = v.thumb || v.thumbnail || '';
+    const d = dur(v.duration);
+    return '<a class="vrow" data-id="' + esc(v.id) + '"><div class="vt">' +
+      (th ? '<img loading="lazy" src="' + esc(th) + '" alt="" onerror="this.remove()">' : '') +
+      (d ? '<span class="dur">' + d + '</span>' : '') +
+      '</div><div class="vi"><div class="vh">' + esc(v.title) + '</div><div class="vm">' + esc(v.channel || '') +
+      (views(v.views) ? ' · ' + views(v.views) : '') + '</div></div></a>';
+  }
+  let relList = null;
+  async function loadRelated(v) {
+    const wrap = $('#relWrap');
+    if (!wrap || !invoke) return;
+    const ch = (v && v.channelId) || '';
+    const vid = (v && v.id) || currentId;
+    const key = vid + '|' + ch;
+    const paint = (w, list) => {
+      if (!list.length) { w.innerHTML = ''; return; }
+      relatedById = {};
+      list.forEach((x) => { relatedById[x.id] = x; });
+      w.innerHTML = '<div class="sec-h">فيديوهات مقترحة<span>' + list.length + '</span></div>' + list.map(vrow).join('');
+    };
+    if (relKey === key) { if (relList) paint(wrap, relList); return; }
+    relKey = key;
+    relList = null;
+    wrap.innerHTML = '<div class="sec-h">فيديوهات مقترحة</div><p class="muted">بجيب…</p>';
+    const seen = {};
+    if (vid) seen[vid] = 1;
+    const list = [];
+    if (ch) {
+      try {
+        const r = await invoke('channel_uploads', { key: store.key, channelId: ch });
+        (r.items || []).forEach((x) => { if (x.id && !seen[x.id] && list.length < 12) { seen[x.id] = 1; list.push(x); } });
+      } catch (e) {}
+    }
+    if (list.length < 6) {
+      try {
+        const t = await invoke('trending', { key: store.key, region: store.region });
+        (t.items || []).forEach((x) => { if (x.id && !seen[x.id] && list.length < 12) { seen[x.id] = 1; list.push(x); } });
+      } catch (e) {}
+    }
+    if (relKey !== key) return;
+    relList = list;
+    const w = $('#relWrap');
+    if (w) paint(w, list);
+  }
+  function commentsPlaceholder() {
+    const w = $('#cmtWrap');
+    if (!w || !invoke) return;
+    w.innerHTML = '<div class="sec-h">التعليقات</div><button class="btn ghost wide" id="loadCmt">اعرض التعليقات</button>';
+    const b = $('#loadCmt');
+    if (b) b.onclick = loadComments;
+  }
+  function cmt(c) {
+    return '<div class="cmt"><div class="cmt-h"><span class="cmt-a">' + esc(c.author) + '</span><span>' +
+      (c.likes ? '👍 ' + c.likes : '') + '</span></div><p class="cmt-t">' + esc(c.text) + '</p></div>';
+  }
+  async function loadComments() {
+    const w = $('#cmtWrap');
+    if (!w || !currentId) return;
+    const id = currentId;
+    w.innerHTML = '<div class="sec-h">التعليقات</div><p class="muted">بجيب التعليقات…</p>';
+    let r = null;
+    try { r = await invoke('comments', { key: store.key, videoId: id }); }
+    catch (e) {
+      if (id === currentId) w.innerHTML = '<div class="sec-h">التعليقات</div><p class="muted">التعليقات مش متاحة دلوقتي.</p>';
+      return;
+    }
+    if (id !== currentId) return;
+    const items = (r && r.items) || [];
+    const head = '<div class="sec-h">التعليقات</div>';
+    if (r && r.disabled) { w.innerHTML = head + '<p class="muted">التعليقات مقفولة على الفيديو ده.</p>'; return; }
+    if (!items.length) { w.innerHTML = head + '<p class="muted">مفيش تعليقات لسه.</p>'; return; }
+    w.innerHTML = '<div class="sec-h">التعليقات<span>' + items.length + '</span></div>' + items.map(cmt).join('');
+  }
+  // ---- player sheet: speed, captions, sleep timer ----
+  let speed = +(localStorage.getItem('kt_speed') || 1);
+  let sleepTimer = 0;
+  function openPlayerSheet() {
+    const body = $('#psheetBody');
+    if (!body) return;
+    const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+    const sleeps = [0, 15, 30, 60];
+    body.innerHTML = '<div class="sc-h">سرعة التشغيل</div><div class="prow">' +
+      speeds.map((x) => '<button class="pchip' + (x === speed ? ' on' : '') + '" data-speed="' + x + '">' + x + '×</button>').join('') +
+      '</div><div class="sc-h" style="margin-top:16px">الترجمة</div><div class="prow">' +
+      '<button class="pchip" data-cap="off">مقفولة</button>' +
+      '<button class="pchip" data-cap="ar">عربي</button>' +
+      '<button class="pchip" data-cap="en">English</button></div>' +
+      '<div class="sc-h" style="margin-top:16px">مؤقت النوم</div><div class="prow">' +
+      sleeps.map((m) => '<button class="pchip' + ((m === 0 && !sleepTimer) || (sleepTimer && m) ? '' : '') + '" data-sleep="' + m + '">' +
+        (m ? m + ' دقيقة' : 'مقفول') + '</button>').join('') + '</div>';
+    body.querySelectorAll('[data-speed]').forEach((b) => (b.onclick = () => {
+      speed = +b.getAttribute('data-speed');
+      localStorage.setItem('kt_speed', String(speed));
+      cmd('setPlaybackRate', [speed]);
+      hud(speed + '×');
+      body.querySelectorAll('[data-speed]').forEach((x) => x.classList.toggle('on', x === b));
+    }));
+    body.querySelectorAll('[data-cap]').forEach((b) => (b.onclick = () => {
+      const c = b.getAttribute('data-cap');
+      if (c === 'off') cmd('unloadModule', ['captions']);
+      else { cmd('loadModule', ['captions']); cmd('setOption', ['captions', 'track', { languageCode: c }]); }
+      hud(c === 'off' ? 'الترجمة مقفولة' : 'الترجمة: ' + c);
+    }));
+    body.querySelectorAll('[data-sleep]').forEach((b) => (b.onclick = () => {
+      const m = +b.getAttribute('data-sleep');
+      clearTimeout(sleepTimer);
+      sleepTimer = 0;
+      if (m) {
+        sleepTimer = setTimeout(() => { cmd('pauseVideo'); hud('مؤقت النوم'); }, m * 60000);
+        hud('هيقف بعد ' + m + ' دقيقة');
+      } else hud('مؤقت النوم مقفول');
+    }));
+    $('#psheet').classList.remove('hidden');
+  }
+  function chaptersOf(text) {
+    const out = [];
+    String(text || '').split('\n').forEach((line) => {
+      const m = /^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\s*[-–:]?\s*(.+)$/.exec(line);
+      if (!m) return;
+      const sec = (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]);
+      if (sec > 0 && m[4] && m[4].trim().length > 1) out.push({ sec: sec, label: m[4].trim().slice(0, 80) });
+    });
+    return out.slice(0, 20);
+  }
+  function setFull(on) {
+    $('#watch').classList.toggle('full', !!on);
+    const b = $('#fs');
+    if (b) b.textContent = on ? '✕' : '⤢';
   }
   function closeVideo() {
     if (currentId) {
@@ -837,14 +1195,30 @@
     }
     $('#watch').classList.add('hidden');
     frame.src = 'about:blank';
+    setFull(false);
     watching = false;
     currentId = '';
+    relKey = '';
     if (tab === 'home') renderHome(); else if (tab === 'history') renderHistory();
   }
-  $('#back').onclick = () => { if (watching) history.back(); else closeVideo(); };
-  window.addEventListener('popstate', () => { if (watching) closeVideo(); });
+  $('#fs').onclick = () => setFull(!$('#watch').classList.contains('full'));
+  $('#pset').onclick = () => openPlayerSheet();
+  $('#psheetClose').onclick = () => $('#psheet').classList.add('hidden');
+  $('#psheet').onclick = (e) => { if (e.target.id === 'psheet') $('#psheet').classList.add('hidden'); };
+  $('#back').onclick = () => {
+    if ($('#watch').classList.contains('full')) { setFull(false); return; }
+    if (watching) history.back(); else closeVideo();
+  };
+  window.addEventListener('popstate', () => {
+    if ($('#watch').classList.contains('full')) { setFull(false); if (watching) history.pushState({ w: 1 }, ''); return; }
+    if (watching) closeVideo();
+  });
 
   document.addEventListener('click', (e) => {
+    const seek = e.target.closest('[data-seek]');
+    if (seek) { cmd('seekTo', [+seek.getAttribute('data-seek'), true]); cmd('playVideo'); return; }
+    const row = e.target.closest('.vrow');
+    if (row) { const it = relatedById[row.getAttribute('data-id')]; if (it) { openVideo(it.id, it); return; } }
     const like = e.target.closest('#likeBtn');
     if (like) {
       if (!store.clientId || !acctSigned) { toast('محتاج تسجيل دخول'); return; }
@@ -872,9 +1246,15 @@
   const sheetEl = $('#sheet');
   if (sheetEl) sheetEl.onclick = (e) => { if (e.target.id === 'sheet') sheetEl.classList.add('hidden'); };
   if (invoke) {
-    invoke('oauth_status').then((st) => {
-      acctSigned = !!(st && st.signed_in && ((st.expires_in || 0) > 0 || st.has_refresh));
-      if (acctSigned) syncTick();
+    // The native sign-in hands us a short-lived access token, so ask the plugin for a silent
+    // renewal before deciding he is signed out. Without this the app quietly drops to signed out
+    // about an hour after every sign-in and the like and subscribe buttons disappear.
+    ensureToken().then((ok) => {
+      if (ok) { acctSigned = true; syncTick(); return; }
+      return invoke('oauth_status').then((st) => {
+        acctSigned = !!(st && st.signed_in && ((st.expires_in || 0) > 0 || st.has_refresh));
+        if (acctSigned) syncTick();
+      });
     }).catch(() => {});
   }
   setTab('home');

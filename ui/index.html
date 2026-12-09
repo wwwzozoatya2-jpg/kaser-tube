@@ -11,16 +11,53 @@
 <body>
 <div id="app">
   <header id="top">
-    <div class="logo"><span class="logo-mark">▶</span> Kaser Tube</div>
-    <form id="searchForm"><input id="q" type="search" placeholder="ابحث في يوتيوب" enterkeyhint="search" autocomplete="off"></form>
+    <div class="brand"><span class="mark">&#9654;</span><span class="bname">Kaser Tube</span></div>
+    <div class="topIcons">
+      <button id="bell" aria-label="الإشعارات">
+        <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.6 18h14.8L18 15.5Z"/><path d="M9.6 21a2.6 2.6 0 0 0 4.8 0"/></svg>
+        <i id="bellDot" class="dot hidden"></i>
+      </button>
+      <button id="searchBtn" aria-label="بحث">
+        <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.6"/><path d="m15.6 15.6 4.6 4.6"/></svg>
+      </button>
+    </div>
   </header>
+
+  <form id="searchForm" class="hidden" autocomplete="off">
+    <input id="q" type="search" placeholder="ابحث في يوتيوب" enterkeyhint="search" autocomplete="off" spellcheck="false">
+    <button type="button" id="searchClose" aria-label="إغلاق">&#10005;</button>
+  </form>
+
+  <div id="chips">
+    <button class="chip on" data-chip="home">الرئيسية</button>
+    <button class="chip" data-chip="music">موسيقى</button>
+    <button class="chip" data-chip="live">لايف</button>
+    <button class="chip" data-chip="podcast">بودكاست</button>
+    <button class="chip" data-chip="more">المزيد</button>
+  </div>
+
   <main id="view"></main>
+
   <nav id="tabs">
-    <button data-tab="home" class="on">الرئيسية</button>
-    <button data-tab="foryou">لك</button>
-    <button data-tab="search">البحث</button>
-    <button data-tab="history">السجل</button>
-    <button data-tab="settings">الإعدادات</button>
+    <button data-tab="home" class="on" aria-label="الرئيسية">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 10.6 12 4.2l8 6.4V20H4z"/></svg>
+      <span>الرئيسية</span>
+    </button>
+    <button data-tab="shorts" aria-label="شورتس">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="7" y="3.5" width="10" height="17" rx="4.5"/><path d="m11 9.6 4 2.4-4 2.4z" fill="currentColor" stroke="none"/></svg>
+      <span>شورتس</span>
+    </button>
+    <button data-tab="create" class="mid" aria-label="إنشاء">
+      <svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 8.2v7.6M8.2 12h7.6" stroke-linecap="round"/></svg>
+    </button>
+    <button data-tab="subs" aria-label="الاشتراكات">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.2" y="7" width="17.6" height="13" rx="3"/><path d="M7 3.6h10" stroke-linecap="round"/><path d="m11 11.4 4 2.4-4 2.4z" fill="currentColor" stroke="none"/></svg>
+      <span>الاشتراكات</span>
+    </button>
+    <button data-tab="you" aria-label="انت">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.4" r="3.9"/><path d="M4.6 20c.7-3.6 3.7-5.6 7.4-5.6s6.7 2 7.4 5.6"/></svg>
+      <span>انت</span>
+    </button>
   </nav>
 </div>
 
@@ -30,7 +67,9 @@
     <div id="gl" class="strip left"></div>
     <div id="gr" class="strip right"></div>
     <div id="hud" class="hidden"></div>
-    <button id="back" aria-label="رجوع">‹</button>
+    <button id="back" aria-label="رجوع">&#8249;</button>
+    <button id="fs" aria-label="تكبير الشاشة">&#10530;</button>
+    <button id="pset" aria-label="إعدادات المشغل">&#8942;</button>
   </div>
   <div id="info"></div>
 </section>
@@ -44,6 +83,14 @@
     </div>
   </div>
 </div>
+
+<div id="psheet" class="hidden">
+  <div class="sheet-box">
+    <div id="psheetBody"></div>
+    <button id="psheetClose" class="btn ghost wide">إغلاق</button>
+  </div>
+</div>
+
 <div id="dim"></div>
 <div id="toast" class="hidden"></div>
 <script src="app.js"></script>
