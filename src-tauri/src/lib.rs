@@ -192,6 +192,174 @@ async fn channel_uploads(key: String, channel_id: String) -> Result<Value, Strin
     Ok(json!({ "items": items_of(&details) }))
 }
 
+/// Top-level comments for a video: one quota unit. Uploaders can switch comments off, and Google
+/// answers that with a 403 and the reason commentsDisabled, so it comes back as an empty list with
+/// a flag instead of an error the app would show as a failure.
+#[tauri::command]
+async fn comments(key: String, video_id: String) -> Result<Value, String> {
+    let list = match get(
+        "commentThreads",
+        &[
+            ("part", "snippet".to_string()),
+            ("videoId", video_id),
+            ("maxResults", "20".to_string()),
+            ("order", "relevance".to_string()),
+            ("textFormat", "plainText".to_string()),
+        ],
+        &key,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) if e.contains("commentsDisabled") => {
+            return Ok(json!({ "items": [], "disabled": true }))
+        }
+        Err(e) => return Err(e),
+    };
+    let mut out: Vec<Value> = Vec::new();
+    if let Some(rows) = list["items"].as_array() {
+        for row in rows {
+            let c = &row["snippet"]["topLevelComment"]["snippet"];
+            let text = c["textDisplay"].as_str().unwrap_or("");
+            if text.is_empty() {
+                continue;
+            }
+            out.push(json!({
+                "author": c["authorDisplayName"].as_str().unwrap_or(""),
+                "text": text,
+                "likes": c["likeCount"].as_i64().unwrap_or(0),
+                "published": c["publishedAt"].as_str().unwrap_or(""),
+                "replies": row["snippet"]["totalReplyCount"].as_i64().unwrap_or(0)
+            }));
+        }
+    }
+    Ok(json!({ "items": out, "disabled": false }))
+}
+
+/// Channel names, handles, avatars and subscriber counts for a batch of ids. One quota unit for
+/// up to fifty channels, which is what makes the "@handle  175K" line under a card possible.
+#[tauri::command]
+async fn channel_info(key: String, ids: String) -> Result<Value, String> {
+    let list = get(
+        "channels",
+        &[
+            ("part", "snippet,statistics".to_string()),
+            ("id", ids),
+        ],
+        &key,
+    )
+    .await?;
+    let mut out: Vec<Value> = Vec::new();
+    if let Some(rows) = list["items"].as_array() {
+        for c in rows {
+            let sn = &c["snippet"];
+            let th = &sn["thumbnails"];
+            let avatar = th["medium"]["url"]
+                .as_str()
+                .or_else(|| th["default"]["url"].as_str())
+                .unwrap_or("");
+            out.push(json!({
+                "id": c["id"],
+                "title": sn["title"],
+                "handle": sn["customUrl"].as_str().unwrap_or(""),
+                "avatar": avatar,
+                "subs": c["statistics"]["subscriberCount"].as_str().unwrap_or(""),
+                "videos": c["statistics"]["videoCount"].as_str().unwrap_or("")
+            }));
+        }
+    }
+    Ok(json!({ "items": out }))
+}
+
+/// The videos he liked, newest first. Authorized call, goes straight to Google with his token.
+#[tauri::command]
+async fn liked_videos(app: tauri::AppHandle, client_id: String) -> Result<Value, String> {
+    let list = authed(
+        &app,
+        &client_id,
+        "GET",
+        "videos",
+        &[
+            ("part", "snippet,contentDetails,statistics".to_string()),
+            ("myRating", "like".to_string()),
+            ("maxResults", "30".to_string()),
+        ],
+        None,
+    )
+    .await?;
+    Ok(json!({ "items": items_of(&list) }))
+}
+
+/// His own playlists.
+#[tauri::command]
+async fn playlists_list(app: tauri::AppHandle, client_id: String) -> Result<Value, String> {
+    let list = authed(
+        &app,
+        &client_id,
+        "GET",
+        "playlists",
+        &[
+            ("part", "snippet,contentDetails".to_string()),
+            ("mine", "true".to_string()),
+            ("maxResults", "50".to_string()),
+        ],
+        None,
+    )
+    .await?;
+    let mut out: Vec<Value> = Vec::new();
+    if let Some(rows) = list["items"].as_array() {
+        for p in rows {
+            let th = &p["snippet"]["thumbnails"];
+            let thumb = th["medium"]["url"]
+                .as_str()
+                .or_else(|| th["default"]["url"].as_str())
+                .unwrap_or("");
+            out.push(json!({
+                "id": p["id"],
+                "title": p["snippet"]["title"],
+                "count": p["contentDetails"]["itemCount"],
+                "thumb": thumb
+            }));
+        }
+    }
+    Ok(json!({ "items": out }))
+}
+
+/// The videos inside a playlist: one playlistItems call, then one videos call for the details.
+#[tauri::command]
+async fn playlist_items(key: String, playlist_id: String) -> Result<Value, String> {
+    let list = get(
+        "playlistItems",
+        &[
+            ("part", "contentDetails".to_string()),
+            ("playlistId", playlist_id),
+            ("maxResults", "50".to_string()),
+        ],
+        &key,
+    )
+    .await?;
+    let ids: Vec<String> = match list["items"].as_array() {
+        Some(a) => a
+            .iter()
+            .filter_map(|i| i["contentDetails"]["videoId"].as_str().map(|s| s.to_string()))
+            .collect(),
+        None => Vec::new(),
+    };
+    if ids.is_empty() {
+        return Ok(json!({ "items": [] }));
+    }
+    let details = get(
+        "videos",
+        &[
+            ("part", "snippet,contentDetails,statistics".to_string()),
+            ("id", ids.join(",")),
+        ],
+        &key,
+    )
+    .await?;
+    Ok(json!({ "items": items_of(&details) }))
+}
+
 /// Google's consent URL for the official sign-in, used once a client id exists. The client is an
 /// Android OAuth client (package + SHA-1), so there is no secret and PKCE carries the proof.
 #[tauri::command]
@@ -632,6 +800,11 @@ pub fn run() {
             search,
             video,
             channel_uploads,
+            comments,
+            channel_info,
+            liked_videos,
+            playlists_list,
+            playlist_items,
             oauth_url,
             oauth_exchange,
             oauth_set_token,
