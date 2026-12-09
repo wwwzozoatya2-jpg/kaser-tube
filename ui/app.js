@@ -353,6 +353,86 @@
     return histLoad().filter((v) => v.pos > 15 && (!v.dur || v.pos < v.dur - 20)).slice(0, 8);
   }
 
+  // The subscription list changes slowly and costs one authorized call per page, so it is cached
+  // for a day: the feed and the subscriptions tab then cost only the channel uploads.
+  async function subsChannels() {
+    try {
+      const c = JSON.parse(localStorage.getItem('kt_subch') || 'null');
+      if (c && c.at && Date.now() - c.at < 86400000 && c.ids && c.ids.length) return c.ids;
+    } catch (e) {}
+    const r = await invoke('subs_list', { clientId: store.clientId });
+    const ids = (r.items || []).map((x) => x.channelId).filter(Boolean);
+    try { localStorage.setItem('kt_subch', JSON.stringify({ at: Date.now(), ids: ids.slice(0, 80) })); } catch (e) {}
+    return ids;
+  }
+
+  // ---- the personalized home feed: his channels first, trending only as filler ----
+  const FEED_TTL = 30 * 60 * 1000;
+  let feedBusy = false;
+  function feedCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem('kt_feed') || 'null');
+      if (c && c.at && Date.now() - c.at < FEED_TTL && c.items && c.items.length) return c.items;
+    } catch (e) {}
+    return null;
+  }
+  function feedSave(list) {
+    try { localStorage.setItem('kt_feed', JSON.stringify({ at: Date.now(), items: list.slice(0, 40) })); } catch (e) {}
+  }
+  function renderFeed(cont) {
+    const parts = [];
+    if (cont.length) parts.push(section('كمّل مشاهدة', cards(cont, { progress: true })));
+    if (items.length) parts.push(section('لك', cards(items), 'من قنواتك'));
+    view.innerHTML = parts.length ? parts.join('') : '<div class="empty">مفيش حاجة تتعرض.</div>';
+    fillChannelMeta();
+  }
+  async function feed(force) {
+    if (!invoke) { view.innerHTML = '<div class="err">التطبيق لازم يشتغل داخل Kaser Tube.</div>'; return; }
+    const cont = continueWatching();
+    const cached = force ? null : feedCache();
+    if (cached) { items = cached; renderFeed(cont); return; }
+    if (feedBusy) return;
+    feedBusy = true;
+    if (!items.length) view.innerHTML = '<div class="empty">بجهز صفحتك…</div>';
+    try {
+      const watched = {};
+      histLoad().forEach((v) => { watched[v.id] = 1; });
+      const seen = {};
+      const pool = [];
+      const add = (list, n) => {
+        (list || []).slice(0, n).forEach((v) => {
+          if (v && v.id && !seen[v.id] && !watched[v.id]) { seen[v.id] = 1; pool.push(v); }
+        });
+      };
+      const chans = [];
+      topChannels(4).forEach((c) => { if (chans.indexOf(c) < 0) chans.push(c); });
+      if (acctSigned) {
+        try {
+          const ids = await subsChannels();
+          ids.forEach((c) => { if (chans.indexOf(c) < 0 && chans.length < 8) chans.push(c); });
+        } catch (e) {}
+      }
+      const ups = await Promise.all(chans.slice(0, 8).map((c) =>
+        invoke('channel_uploads', { key: store.key, channelId: c }).catch(() => null)));
+      ups.forEach((r) => add(r && r.items, 12));
+      if (acctSigned) {
+        try { const lk = await invoke('liked_videos', { clientId: store.clientId }); add(lk && lk.items, 8); } catch (e) {}
+      }
+      if (pool.length < 12) {
+        try { const t = await invoke('trending', { key: store.key, region: store.region }); add(t && t.items, 25); } catch (e) {}
+      }
+      const aff = affinity();
+      pool.sort((a, b) => score(b, aff, watched) - score(a, aff, watched));
+      items = pool.slice(0, 40);
+      feedSave(items);
+      renderFeed(cont);
+    } catch (e) {
+      view.innerHTML = '<div class="err">' + esc(errText(e)).replace(/\n/g, '<br>') + '</div>';
+    } finally {
+      feedBusy = false;
+    }
+  }
+
   function renderHome() {
     const cont = continueWatching();
     const parts = [];
@@ -433,7 +513,7 @@
     $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
   }
 
-  const APP_VER = '0.6.0';
+  const APP_VER = '0.6.1';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -726,7 +806,7 @@
     if (ch) ch.classList.toggle('hidden', t !== 'home');
     const sf = $('#searchForm');
     if (sf && t !== 'search') sf.classList.add('hidden');
-    if (t === 'home') { load('home'); }
+    if (t === 'home') { feed(false); }
     else if (t === 'shorts') shorts();
     else if (t === 'subs') subsFeed();
     else if (t === 'you') renderYou();
@@ -764,8 +844,7 @@
     subsBusy = true;
     view.innerHTML = '<div class="empty">بجيب جديد قنواتك…</div>';
     try {
-      const r = await invoke('subs_list', { clientId: store.clientId });
-      const chs = (r.items || []).map((c) => c.channelId).filter(Boolean).slice(0, 12);
+      const chs = (await subsChannels()).slice(0, 12);
       if (!chs.length) { view.innerHTML = '<div class="empty">مشترك في ولا قناة لسه.</div>'; return; }
       const seen = {};
       const pool = [];
@@ -861,7 +940,8 @@
   // ---- the chip row ----
   function chipGo(name, el) {
     document.querySelectorAll('#chips .chip').forEach((c) => c.classList.toggle('on', c === el));
-    if (name === 'home') { load('home'); return; }
+    if (name === 'home') { items = []; feed(false); return; }
+    if (name === 'trend') { items = []; load('home'); return; }
     if (name === 'more') {
       ask('فيه تصنيفات تانية كتير. أقرب حاجة دلوقتي: ابحث بالكلمة اللي عايزها من زرار البحث فوق.', 'تمام', null);
       return;
@@ -876,7 +956,10 @@
     load('search');
   }
 
-  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => {
+    if (b.dataset.tab === 'home' && tab === 'home') { items = []; feed(true); return; }
+    setTab(b.dataset.tab);
+  }));
   const sbBtn = $('#searchBtn');
   if (sbBtn) sbBtn.onclick = () => {
     const f = $('#searchForm');
