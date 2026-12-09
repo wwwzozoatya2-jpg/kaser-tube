@@ -235,7 +235,7 @@
   }
   function errText(e) {
     const s = String(e);
-    if (s === 'no_key') return 'محتاج مفتاح YouTube API. افتح الإعدادات وحطه.';
+    if (/network|failed to lookup|dns|connection|404|1101/i.test(s)) return 'خدمة كاسر مش متاحة دلوقتي. اتأكد إن الـ Worker شغال، أو جرّب تاني بعد شوية.\n' + s;
     if (/quota/i.test(s)) return 'خلصت حصة اليوم من YouTube API (بتتجدد الساعة 10 صباحًا بتوقيت القاهرة تقريبًا).\n' + s;
     if (/keyInvalid|API key not valid|400/.test(s)) return 'المفتاح غير صحيح أو غير مفعّل لـ YouTube Data API v3.\n' + s;
     return 'حصل خطأ في الاتصال بيوتيوب.\n' + s;
@@ -319,16 +319,7 @@
     return histLoad().filter((v) => v.pos > 15 && (!v.dur || v.pos < v.dur - 20)).slice(0, 8);
   }
 
-  function renderWelcome() {
-    view.innerHTML = '<div class="set"><div class="setcard"><div class="sc-h">أهلاً بيك في Kaser Tube</div>' +
-      '<p class="muted">عشان التطبيق يجيب فيديوهات، محتاج مفتاح YouTube من جوجل. بيتحط مرة واحدة وبيفضل على جهازك.</p>' +
-      '<button id="goSet" class="btn wide">افتح الإعدادات</button></div></div>';
-    const g = $('#goSet');
-    if (g) g.onclick = () => setTab('settings');
-  }
-
   function renderHome() {
-    if (!store.key) { renderWelcome(); return; }
     const cont = continueWatching();
     const parts = [];
     if (cont.length) parts.push(section('كمّل مشاهدة', cards(cont, { progress: true })));
@@ -367,7 +358,6 @@
   let forYouBusy = false;
   async function forYou() {
     if (!invoke) { view.innerHTML = '<div class="err">التطبيق لازم يشتغل داخل Kaser Tube.</div>'; return; }
-    if (!store.key) { renderWelcome(); return; }
     if (forYouBusy) return;
     const channels = topChannels(4);
     if (!channels.length) {
@@ -409,7 +399,7 @@
     $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
   }
 
-  const APP_VER = '0.4.0';
+  const APP_VER = '0.5.0';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -422,16 +412,6 @@
   function renderSettings() {
     const opts = COUNTRIES.map((c) => '<option value="' + c[0] + '"' + (store.region === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('');
     view.innerHTML = '<div class="set">' +
-      cardBox('مفتاح YouTube',
-        '<div class="field"><input id="k" class="inp" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…" value="' + esc(store.key) + '">' +
-        '<button id="eye" class="eye" type="button">إظهار</button></div>' +
-        '<button id="save" class="btn wide">حفظ المفتاح</button>' +
-        '<details class="acc"><summary>إزاي أجيب المفتاح</summary><ol class="steps">' +
-        '<li>افتح <bdi>console.cloud.google.com</bdi> واعمل مشروع جديد.</li>' +
-        '<li>من <bdi>Library</bdi> اختار <bdi>YouTube Data API v3</bdi> واضغط <bdi>Enable</bdi>.</li>' +
-        '<li>من <bdi>Credentials</bdi> اعمل <bdi>API key</bdi>.</li>' +
-        '<li>انسخ المفتاح وحطه في الخانة اللي فوق.</li></ol>' +
-        '<p class="muted">المفتاح بيتخزن على جهازك بس ومش بيتبعت لأي حد.</p></details>') +
       cardBox('الدولة للترند', '<select id="rg" class="inp">' + opts + '</select>') +
       '<div class="setcard"><div class="sc-h">الحساب</div><div id="acctBody"><p class="muted">بتحقق…</p></div></div>' +
       cardBox('استيراد سجلك من Google Takeout',
@@ -443,20 +423,9 @@
         '<li>اختار YouTube and YouTube Music بس، وخلّي الصيغة JSON.</li>' +
         '<li>نزّل الملف وفك الضغط، هتلاقي watch-history.json و search-history.json.</li>' +
         '<li>ارجع هنا، اضغط "اختار ملف السجل"، واختار الملفين.</li></ol></details>') +
-      '<p class="ver">Kaser Tube ' + APP_VER + '</p>' +
+      '<div id="advHost"></div>' +
+      '<p class="ver" id="ver">Kaser Tube ' + APP_VER + '</p>' +
       '</div>';
-    $('#save').onclick = () => {
-      store.key = $('#k').value.trim();
-      store.region = ($('#rg').value || 'EG').toUpperCase();
-      toast('اتحفظ ✓');
-    };
-    const eye = $('#eye');
-    if (eye) eye.onclick = () => {
-      const k = $('#k');
-      const hidden = k.type === 'password';
-      k.type = hidden ? 'text' : 'password';
-      eye.textContent = hidden ? 'إخفاء' : 'إظهار';
-    };
     $('#rg').onchange = () => {
       store.region = ($('#rg').value || 'EG').toUpperCase();
       toast('اتحفظ ✓');
@@ -465,7 +434,43 @@
     const tb = $('#takeoutBtn');
     if (tb && tk) tb.onclick = () => tk.click();
     if (tk) tk.onchange = () => importFiles(tk.files);
+    bindVer();
     renderAcct();
+  }
+
+  // The manual key is a fallback for the day the proxy is down. It stays off the screen unless the
+  // version line is tapped seven times, so nobody in the family is ever asked to paste anything.
+  let verTaps = 0;
+  let verTimer = 0;
+  function bindVer() {
+    const ver = $('#ver');
+    if (!ver) return;
+    ver.onclick = () => {
+      clearTimeout(verTimer);
+      verTaps += 1;
+      verTimer = setTimeout(() => { verTaps = 0; }, 1600);
+      if (verTaps >= 7) { verTaps = 0; showAdvanced(); }
+    };
+  }
+
+  function showAdvanced() {
+    const host = $('#advHost');
+    if (!host || $('#k')) return;
+    host.innerHTML = cardBox('إعدادات متقدمة',
+      '<p class="muted">التطبيق بيستخدم خدمة كاسر افتراضيًا ومش محتاج أي مفتاح. الخانة دي للحالة الوحيدة اللي الخدمة تكون واقفة فيها.</p>' +
+      '<div class="field"><input id="k" class="inp" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…" value="' + esc(store.key) + '">' +
+      '<button id="eye" class="eye" type="button">إظهار</button></div>' +
+      '<button id="save" class="btn wide">حفظ المفتاح</button>' +
+      '<button id="clearKey" class="btn wide ghost">ارجع للخدمة التلقائية</button>');
+    const k = $('#k');
+    const eye = $('#eye');
+    if (eye) eye.onclick = () => {
+      const hidden = k.type === 'password';
+      k.type = hidden ? 'text' : 'password';
+      eye.textContent = hidden ? 'إخفاء' : 'إظهار';
+    };
+    $('#save').onclick = () => { store.key = k.value.trim(); toast('اتحفظ ✓'); };
+    $('#clearKey').onclick = () => { store.key = ''; toast('رجعت للخدمة التلقائية'); renderSettings(); };
   }
 
   // ---- official sign-in (PKCE) and "Kaser Tube History" playlist sync ----
@@ -683,7 +688,7 @@
   function setTab(t) {
     tab = t;
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-    if (t === 'home') { store.key ? load('home') : renderHome(); }
+    if (t === 'home') { load('home'); }
     else if (t === 'foryou') forYou();
     else if (t === 'search') { items = []; renderSearch(); if (lastQuery) load('search'); }
     else if (t === 'history') renderHistory();
