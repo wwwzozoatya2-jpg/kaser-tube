@@ -181,3 +181,8 @@ details.acc[open]>summary::after{transform:rotate(-90deg)}
 .pchip{background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:999px;padding:8px 13px;font-size:13px;font-family:inherit}
 .pchip.on{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
 .prow.chaps .pchip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* v0.6.2: player control row */
+#cc{position:absolute;top:4px;left:88px;z-index:6;width:38px;height:38px;border-radius:19px;border:0;background:rgba(0,0,0,.5);color:#fff;font-size:12.5px;font-weight:700;font-family:inherit;padding:0;letter-spacing:.5px}
+#cc.on{background:var(--red);color:#fff}
+#back,#fs,#cc,#pset{transition:opacity .18s}
+#player.hidebar #back,#player.hidebar #fs,#player.hidebar #cc,#player.hidebar #pset{opacity:0;pointer-events:none}

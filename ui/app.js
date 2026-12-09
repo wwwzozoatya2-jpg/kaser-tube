@@ -513,7 +513,7 @@
     $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
   }
 
-  const APP_VER = '0.6.1';
+  const APP_VER = '0.6.2';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1034,6 +1034,8 @@
         if (typeof d.info.playerState === 'number') playerState = d.info.playerState;
         if (typeof d.info.currentTime === 'number') currentTime = d.info.currentTime;
         if (typeof d.info.duration === 'number') currentDur = d.info.duration;
+        if (Array.isArray(d.info.availableQualityLevels)) qLevels = d.info.availableQualityLevels;
+        if (typeof d.info.playbackQuality === 'string') qNow = d.info.playbackQuality;
         const now = Date.now();
         if (currentId && now - lastSave > 5000) {
           lastSave = now;
@@ -1074,15 +1076,38 @@
       if (!moved && Date.now() - t0 < 350) onTap();
     });
   }
-  const toggle = () => cmd(playerState === 1 ? 'pauseVideo' : 'playVideo');
+  let qLevels = [];
+  let qNow = '';
+  // A single tap on the video shows or hides the control row; a double tap on a side jumps ten
+  // seconds. Tapping must never pause on its own, which is what the old toggle did.
+  let lastTap = 0;
+  let tapTimer = 0;
+  function tapSide(side) {
+    const now = Date.now();
+    if (now - lastTap < 340) {
+      clearTimeout(tapTimer);
+      lastTap = 0;
+      const delta = side === 'l' ? -10 : 10;
+      const to = Math.max(0, (currentTime || 0) + delta);
+      cmd('seekTo', [to, true]);
+      hud((delta > 0 ? '\u23e9 +10' : '\u23ea -10') + ' \u00b7 ' + clock(to));
+      return;
+    }
+    lastTap = now;
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => {
+      const p = $('#player');
+      if (p) p.classList.toggle('hidebar');
+    }, 340);
+  }
   gesture($('#gl'), {
     start: () => bright,
     set: (b, d) => { bright = Math.max(0.15, Math.min(1, b + d * 1.2)); localStorage.setItem('kt_bright', bright); applyBright(); hud('☀ ' + Math.round(bright * 100) + '%'); },
-  }, toggle);
+  }, () => tapSide('l'));
   gesture($('#gr'), {
     start: () => vol,
     set: (b, d) => { vol = Math.max(0, Math.min(100, Math.round(b + d * 120))); localStorage.setItem('kt_vol', vol); cmd('setVolume', [vol]); hud('🔊 ' + vol + '%'); },
-  }, toggle);
+  }, () => tapSide('r'));
 
   let watching = false;
   function openVideo(id, v) {
@@ -1223,7 +1248,12 @@
     if (!body) return;
     const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
     const sleeps = [0, 15, 30, 60];
-    body.innerHTML = '<div class="sc-h">سرعة التشغيل</div><div class="prow">' +
+    const qNames = { auto: 'تلقائي', hd1080: '1080p', hd720: '720p', large: '480p', medium: '360p', small: '240p', tiny: '144p' };
+    const qList = (qLevels && qLevels.length ? ['auto'].concat(qLevels.filter((x) => x !== 'auto')) : ['auto', 'hd1080', 'hd720', 'large', 'medium', 'small']);
+    body.innerHTML = '<div class="sc-h">الجودة</div><div class="prow">' +
+      qList.map((q) => '<button class="pchip' + (q === (qNow || 'auto') ? ' on' : '') + '" data-q="' + q + '">' + (qNames[q] || q) + '</button>').join('') +
+      '</div><p class="muted" style="margin-top:8px">الجودة بتتحدد كتعليم ليوتيوب، وممكن ما تتنفذش لو النت ضعيف.</p>' +
+      '<div class="sc-h" style="margin-top:16px">سرعة التشغيل</div><div class="prow">' +
       speeds.map((x) => '<button class="pchip' + (x === speed ? ' on' : '') + '" data-speed="' + x + '">' + x + '×</button>').join('') +
       '</div><div class="sc-h" style="margin-top:16px">الترجمة</div><div class="prow">' +
       '<button class="pchip" data-cap="off">مقفولة</button>' +
@@ -1232,6 +1262,12 @@
       '<div class="sc-h" style="margin-top:16px">مؤقت النوم</div><div class="prow">' +
       sleeps.map((m) => '<button class="pchip' + ((m === 0 && !sleepTimer) || (sleepTimer && m) ? '' : '') + '" data-sleep="' + m + '">' +
         (m ? m + ' دقيقة' : 'مقفول') + '</button>').join('') + '</div>';
+    body.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => {
+      const q = b.getAttribute('data-q');
+      cmd('setPlaybackQuality', [q]);
+      hud('\u0627\u0644\u062c\u0648\u062f\u0629: ' + (qNames[q] || q));
+      body.querySelectorAll('[data-q]').forEach((x) => x.classList.toggle('on', x === b));
+    }));
     body.querySelectorAll('[data-speed]').forEach((b) => (b.onclick = () => {
       speed = +b.getAttribute('data-speed');
       localStorage.setItem('kt_speed', String(speed));
@@ -1286,6 +1322,14 @@
   }
   $('#fs').onclick = () => setFull(!$('#watch').classList.contains('full'));
   $('#pset').onclick = () => openPlayerSheet();
+  let capOn = false;
+  $('#cc').onclick = () => {
+    capOn = !capOn;
+    if (capOn) { cmd('loadModule', ['captions']); cmd('setOption', ['captions', 'track', { languageCode: 'ar' }]); }
+    else cmd('unloadModule', ['captions']);
+    $('#cc').classList.toggle('on', capOn);
+    hud(capOn ? '\u0627\u0644\u062a\u0631\u062c\u0645\u0629 \u0634\u063a\u0627\u0644\u0629' : '\u0627\u0644\u062a\u0631\u062c\u0645\u0629 \u0645\u0642\u0641\u0648\u0644\u0629');
+  };
   $('#psheetClose').onclick = () => $('#psheet').classList.add('hidden');
   $('#psheet').onclick = (e) => { if (e.target.id === 'psheet') $('#psheet').classList.add('hidden'); };
   $('#back').onclick = () => {
