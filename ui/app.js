@@ -16,8 +16,7 @@
     set key(v) { localStorage.setItem('kt_key', v); },
     get region() { return localStorage.getItem('kt_region') || 'EG'; },
     set region(v) { localStorage.setItem('kt_region', v); },
-    get clientId() { return localStorage.getItem('kt_clientid') || DEFAULT_WEB_CLIENT_ID; },
-    set clientId(v) { localStorage.setItem('kt_clientid', v); },
+    get clientId() { return DEFAULT_WEB_CLIENT_ID; },
   };
 
   function readList(k) { try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
@@ -239,7 +238,7 @@
     if (s === 'no_key') return 'محتاج مفتاح YouTube API. افتح الإعدادات وحطه.';
     if (/quota/i.test(s)) return 'خلصت حصة اليوم من YouTube API (بتتجدد الساعة 10 صباحًا بتوقيت القاهرة تقريبًا).\n' + s;
     if (/keyInvalid|API key not valid|400/.test(s)) return 'المفتاح غير صحيح أو غير مفعّل لـ YouTube Data API v3.\n' + s;
-    return s;
+    return 'حصل خطأ في الاتصال بيوتيوب.\n' + s;
   }
 
   // ---- local taste profile, built only from this device's history ----
@@ -284,7 +283,9 @@
       const d = dur(v.duration) || (v.dur ? clock(v.dur) : '');
       const pct = opts.progress && v.dur > 0 && v.pos > 0 ? Math.min(100, (v.pos / v.dur) * 100) : 0;
       return '<a class="card' + (opts.row ? ' row' : '') + '" data-id="' + esc(v.id) + '">' +
-        '<div class="thumb"><img loading="lazy" src="' + esc(v.thumb) + '" alt="">' +
+        '<div class="thumb">' + (v.thumb
+          ? '<img loading="lazy" src="' + esc(v.thumb) + '" alt="" onerror="this.remove()">'
+          : '<div class="ph">▶</div>') +
         (d ? '<span class="dur">' + d + '</span>' : '') +
         (pct ? '<span class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></span>' : '') + '</div>' +
         '<div class="t">' + esc(v.title) + '</div><div class="m">' + esc(v.channel) +
@@ -318,8 +319,16 @@
     return histLoad().filter((v) => v.pos > 15 && (!v.dur || v.pos < v.dur - 20)).slice(0, 8);
   }
 
+  function renderWelcome() {
+    view.innerHTML = '<div class="set"><div class="setcard"><div class="sc-h">أهلاً بيك في Kaser Tube</div>' +
+      '<p class="muted">عشان التطبيق يجيب فيديوهات، محتاج مفتاح YouTube من جوجل. بيتحط مرة واحدة وبيفضل على جهازك.</p>' +
+      '<button id="goSet" class="btn wide">افتح الإعدادات</button></div></div>';
+    const g = $('#goSet');
+    if (g) g.onclick = () => setTab('settings');
+  }
+
   function renderHome() {
-    if (!store.key) { renderSettings(); return; }
+    if (!store.key) { renderWelcome(); return; }
     const cont = continueWatching();
     const parts = [];
     if (cont.length) parts.push(section('كمّل مشاهدة', cards(cont, { progress: true })));
@@ -341,7 +350,8 @@
         '<button class="link" id="clearSearch">امسح بحثي</button>'
       : '<div class="empty">مفيش بحث محفوظ. اللي تبحث عنه بيتحفظ هنا على الجهاز بس.</div>';
     view.innerHTML = section('بحثت عنه قبل كده', chips) +
-      (lastQuery ? '<div class="empty">نتائج: ' + esc(lastQuery) + '</div>' : '');
+      (lastQuery ? '<div class="empty">نتائج: ' + esc(lastQuery) + '</div>'
+        : '<p class="muted">اكتب في خانة البحث اللي فوق، ونتايجك هتظهر هنا.</p>');
   }
 
   function renderHistory() {
@@ -350,14 +360,14 @@
     view.innerHTML = section('السجل', cards(h, { progress: true, remove: true })) +
       '<button class="link" id="clearHist">امسح السجل كله</button>';
     const c = $('#clearHist');
-    if (c) c.onclick = () => { if (confirm('تمسح السجل كله من الجهاز؟')) { histClear(); renderHistory(); toast('اتمسح'); } };
+    if (c) c.onclick = () => ask('تمسح السجل كله من الجهاز؟', 'امسح', () => { histClear(); renderHistory(); toast('اتمسح'); });
   }
 
   // ---- "لك": ranked from this device's own history, fetched through the official API ----
   let forYouBusy = false;
   async function forYou() {
     if (!invoke) { view.innerHTML = '<div class="err">التطبيق لازم يشتغل داخل Kaser Tube.</div>'; return; }
-    if (!store.key) { renderSettings(); return; }
+    if (!store.key) { renderWelcome(); return; }
     if (forYouBusy) return;
     const channels = topChannels(4);
     if (!channels.length) {
@@ -388,36 +398,74 @@
     }
   }
 
+  // ---- in-app confirm sheet (no browser dialogs) ----
+  function ask(msg, okLabel, onYes) {
+    const sh = $('#sheet');
+    if (!sh) return;
+    $('#sheetMsg').textContent = msg;
+    $('#sheetYes').textContent = okLabel || 'تم';
+    sh.classList.remove('hidden');
+    $('#sheetNo').onclick = () => sh.classList.add('hidden');
+    $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
+  }
+
+  const APP_VER = '0.4.0';
+  const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
+    ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
+    ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
+    ['TR', 'تركيا'], ['US', 'أمريكا'], ['GB', 'بريطانيا'], ['DE', 'ألمانيا'], ['FR', 'فرنسا'], ['CA', 'كندا'], ['AU', 'أستراليا']];
+
+  function cardBox(title, body) {
+    return '<div class="setcard"><div class="sc-h">' + title + '</div>' + body + '</div>';
+  }
+
   function renderSettings() {
-    const signed = !!store.clientId;
-    view.innerHTML =
-      '<div class="set"><label>مفتاح YouTube Data API v3</label><input id="k" type="password" autocomplete="off" value="' + esc(store.key) + '" placeholder="AIza…">' +
-      '<label>الدولة (للترند)</label><input id="rg" maxlength="2" value="' + esc(store.region) + '">' +
-      '<button id="save">حفظ</button>' +
-      '<p class="empty">المفتاح بيتخزّن على الجهاز ده بس.<br>إزاي تجيبه:</p><ol>' +
-      '<li>افتح console.cloud.google.com وأنشئ مشروع.</li>' +
-      '<li>APIs &amp; Services ← Library ← YouTube Data API v3 ← Enable.</li>' +
-      '<li>Credentials ← Create credentials ← API key.</li>' +
-      '<li>انسخ المفتاح وحطه هنا.</li></ol>' +
-      '<div class="acct"><label>استيراد سجلك من Google Takeout</label>' +
-      '<p class="empty">نزّل Takeout من takeout.google.com، اختار YouTube and YouTube Music، وخلّي الصيغة JSON. هات ملف watch-history.json وملف search-history.json (أو الاتنين). بيتقروا على الجهاز بس ومش بيتبعتوا لأي حد.</p>' +
-      '<input id="takeout" type="file" accept=".json,application/json" multiple>' +
-      '<p class="empty" id="takeoutNote"></p></div>' +
-      '<div class="acct"><label>الحساب</label>' +
-      '<p class="empty">تسجيل الدخول بجوجل بضغطة واحدة: بيفتح حسابك في جوجل وترجع للتطبيق مسجل. بعدها سجل المشاهدة يتزامن مع قائمة خاصة على حسابك، واللايك والاشتراك يشتغلوا. محتاج <b>Web client ID</b> من Google Cloud (مش الـ Android client)، ومفيش أي سر أو كلمة سر بتتخزن هنا.</p>' +
-      '<input id="cid" dir="ltr" placeholder="1234-abc.apps.googleusercontent.com" value="' + esc(store.clientId) + '">' +
-      '<div id="authBox"><p class="empty">بتحقق…</p></div></div>' +
+    const opts = COUNTRIES.map((c) => '<option value="' + c[0] + '"' + (store.region === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('');
+    view.innerHTML = '<div class="set">' +
+      cardBox('مفتاح YouTube',
+        '<div class="field"><input id="k" class="inp" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…" value="' + esc(store.key) + '">' +
+        '<button id="eye" class="eye" type="button">إظهار</button></div>' +
+        '<button id="save" class="btn wide">حفظ المفتاح</button>' +
+        '<details class="acc"><summary>إزاي أجيب المفتاح</summary><ol class="steps">' +
+        '<li>افتح <bdi>console.cloud.google.com</bdi> واعمل مشروع جديد.</li>' +
+        '<li>من <bdi>Library</bdi> اختار <bdi>YouTube Data API v3</bdi> واضغط <bdi>Enable</bdi>.</li>' +
+        '<li>من <bdi>Credentials</bdi> اعمل <bdi>API key</bdi>.</li>' +
+        '<li>انسخ المفتاح وحطه في الخانة اللي فوق.</li></ol>' +
+        '<p class="muted">المفتاح بيتخزن على جهازك بس ومش بيتبعت لأي حد.</p></details>') +
+      cardBox('الدولة للترند', '<select id="rg" class="inp">' + opts + '</select>') +
+      '<div class="setcard"><div class="sc-h">الحساب</div><div id="acctBody"><p class="muted">بتحقق…</p></div></div>' +
+      cardBox('استيراد سجلك من Google Takeout',
+        '<input id="takeout" class="hidden" type="file" accept=".json,application/json" multiple>' +
+        '<button id="takeoutBtn" class="btn wide ghost">اختار ملف السجل</button>' +
+        '<p class="muted" id="takeoutNote">بيتقري على الجهاز بس ومش بيتبعت لأي حد.</p>' +
+        '<details class="acc"><summary>إزاي أنزّل ملف Takeout</summary><ol class="steps">' +
+        '<li>افتح takeout.google.com وسطّر دخول بحسابك.</li>' +
+        '<li>اختار YouTube and YouTube Music بس، وخلّي الصيغة JSON.</li>' +
+        '<li>نزّل الملف وفك الضغط، هتلاقي watch-history.json و search-history.json.</li>' +
+        '<li>ارجع هنا، اضغط "اختار ملف السجل"، واختار الملفين.</li></ol></details>') +
+      '<p class="ver">Kaser Tube ' + APP_VER + '</p>' +
       '</div>';
     $('#save').onclick = () => {
       store.key = $('#k').value.trim();
-      store.region = ($('#rg').value.trim() || 'EG').toUpperCase();
-      store.clientId = $('#cid').value.trim();
-      toast('اتحفظ');
-      setTab('home');
+      store.region = ($('#rg').value || 'EG').toUpperCase();
+      toast('اتحفظ ✓');
+    };
+    const eye = $('#eye');
+    if (eye) eye.onclick = () => {
+      const k = $('#k');
+      const hidden = k.type === 'password';
+      k.type = hidden ? 'text' : 'password';
+      eye.textContent = hidden ? 'إخفاء' : 'إظهار';
+    };
+    $('#rg').onchange = () => {
+      store.region = ($('#rg').value || 'EG').toUpperCase();
+      toast('اتحفظ ✓');
     };
     const tk = $('#takeout');
+    const tb = $('#takeoutBtn');
+    if (tb && tk) tb.onclick = () => tk.click();
     if (tk) tk.onchange = () => importFiles(tk.files);
-    refreshAcct();
+    renderAcct();
   }
 
   // ---- official sign-in (PKCE) and "Kaser Tube History" playlist sync ----
@@ -523,44 +571,91 @@
     return false;
   }
 
-  async function startAuth() {
-    if (!invoke) { toast('التطبيق لازم يشتغل داخل Kaser Tube'); return; }
-    if (!store.clientId) { toast('حط الـ Web client ID الأول واحفظ'); return; }
-    const box = $('#authBox');
-    if (box) box.innerHTML = '<p class="empty">بفتح حساب جوجل…</p>';
+  const AUTH_TIMEOUT_MS = 90000;
+
+  function authErrGet() { try { return JSON.parse(localStorage.getItem('kt_autherr') || 'null'); } catch (e) { return null; } }
+  function authErrSet(m, stage) {
     try {
-      const r = await invoke('plugin:google-auth|sign_in', {
-        payload: { clientId: store.clientId, scopes: GOOGLE_SCOPES, flowType: 'native' },
+      if (!m) { localStorage.removeItem('kt_autherr'); return; }
+      localStorage.setItem('kt_autherr', JSON.stringify({ m: String(m).slice(0, 500), s: stage || '', at: Date.now() }));
+    } catch (e) {}
+  }
+  function stageSet(v) {
+    try { if (v) localStorage.setItem('kt_authstage', v); else localStorage.removeItem('kt_authstage'); } catch (e) {}
+  }
+  function stageGet() { try { return localStorage.getItem('kt_authstage') || ''; } catch (e) { return ''; } }
+
+  // Turns the raw Google error into one line he can act on; the raw text stays behind "تفاصيل".
+  function authHint(raw) {
+    const m = String(raw || '');
+    if (/28444|developer console/i.test(m)) return 'جوجل مش قادر يتأكد من التطبيق: إعداد الـ Android client مش متطابق مع البصمة.';
+    if (/access_denied|blocked|not completed|verification|unverified/i.test(m)) return 'جوجل رفض الوصول: التطبيق لسه مش موثّق وحسابك مش مضاف كـ Test user.';
+    if (/invalid_client|unauthorized_client|invalid_request|redirect/i.test(m)) return 'إعداد الـ OAuth في جوجل ناقص.';
+    if (/no credential|no google account/i.test(m)) return 'مفيش حساب جوجل متاح على الجهاز.';
+    if (/cancel/i.test(m)) return 'التسجيل اتلغى قبل ما تختار حساب.';
+    if (/network|unavailable|socket|timed out|no reply/i.test(m)) return 'مفيش رد من جوجل. اتأكد من النت وجرّب تاني.';
+    if (/scope|permission/i.test(m)) return 'الصلاحيات المطلوبة مرفوضة من حساب جوجل.';
+    return 'التسجيل ماحصلش. جرّب تاني.';
+  }
+
+  async function startAuth() {
+    if (!invoke) { toast('التطبيق لازم يشتغل جوه Kaser Tube'); return; }
+    authErrSet('');
+    stageSet('اختيار الحساب');
+    renderAcct();
+    let timer = 0;
+    const guard = new Promise((_, rej) => {
+      timer = setTimeout(() => rej(new Error('no reply from Google after 90s (stage: ' + stageGet() + ')')), AUTH_TIMEOUT_MS);
+    });
+    try {
+      const call = invoke('plugin:google-auth|sign_in', {
+        payload: {
+          clientId: store.clientId,
+          scopes: GOOGLE_SCOPES,
+          flowType: 'native',
+          accessType: 'offline',
+          prompt: 'consent',
+        },
       });
-      if (!(await storeToken(r))) throw new Error('token');
+      const r = await Promise.race([call, guard]);
+      stageSet('استلام التوكن');
+      if (!r || !r.accessToken) throw new Error('sign-in returned no access token');
+      if (!(await storeToken(r))) throw new Error('could not store the access token');
       acctSigned = true;
-      toast('تم التسجيل');
-      renderSettings();
+      authErrSet('');
+      stageSet('');
+      toast('تم التسجيل ✓');
       syncTick();
     } catch (e) {
-      const msg = String((e && e.message) || e || '');
-      let hint = 'التسجيل ماحصلش. جرّب تاني.';
-      if (msg.indexOf('28444') >= 0) hint = 'جوجل مش قادر يتأكد من التطبيق: الباكدج أو البصمة مش متطابقة.';
-      else if (/cancel/i.test(msg)) hint = 'اتلغى التسجيل. غالباً الـ Client ID مش Web application.';
-      else if (/network|unavailable/i.test(msg)) hint = 'مفيش نت، أو Google Play Services مش متاح.';
-      toast(hint);
-      refreshAcct();
+      acctSigned = false;
+      authErrSet((e && e.message) || e, stageGet());
+      stageSet('');
+    } finally {
+      clearTimeout(timer);
+      renderAcct();
     }
   }
 
-  async function refreshAcct() {
-    const box = $('#authBox');
-    if (!invoke || !box) return;
-    let st = { signed_in: false };
+  async function renderAcct() {
+    const box = $('#acctBody');
+    if (!box) return;
+    if (!invoke) { box.innerHTML = '<p class="muted">التطبيق لازم يشتغل جوه Kaser Tube.</p>'; return; }
+    let st = { signed_in: false, expires_in: 0, has_refresh: false };
     try { st = (await invoke('oauth_status')) || st; } catch (e) {}
-    acctSigned = !!st.signed_in;
-    if (!store.clientId) {
-      box.innerHTML = '<p class="empty">محتاج الـ Web client ID الأول. لما تحطه وتعمل حفظ، زر التسجيل هيظهر هنا.</p>';
-      return;
-    }
+    if (!$('#acctBody')) return;
+    acctSigned = !!(st && st.signed_in && ((st.expires_in || 0) > 0 || st.has_refresh));
+    const err = authErrGet();
+    const errBlock = err
+      ? '<p class="errline">' + esc(authHint(err.m)) + '</p>' +
+        '<details class="acc"><summary>تفاصيل للدعم</summary><code class="err-raw">' +
+        esc((err.s ? err.s + '\n' : '') + err.m) + '</code></details>'
+      : '';
     if (!acctSigned) {
-      box.innerHTML = '<p class="empty">دوس زرار واحد: هيفتح حساب جوجل، تختار حسابك وتوافق، وترجع للتطبيق مسجل. بعدها سجل المشاهدة يتزامن مع قائمة خاصة على حسابك (Kaser Tube History)، واللايك والاشتراك يشتغلوا. النسخة على الجهاز بتفضل موجودة في الحالتين.</p>' +
-        '<button id="signIn">سجّل دخول بجوجل</button>';
+      box.innerHTML =
+        '<div class="status"><i class="dot"></i><span>مش مسجل دخول</span></div>' +
+        '<button id="signIn" class="btn wide">سجّل دخول بجوجل</button>' +
+        errBlock +
+        '<p class="muted">بعد التسجيل: سجل المشاهدة يتزامن مع قائمة خاصة على حسابك، واللايك والاشتراك يشتغلوا.</p>';
       const b = $('#signIn');
       if (b) b.onclick = startAuth;
       return;
@@ -568,24 +663,27 @@
     const pl = localStorage.getItem('kt_pl') || '';
     const pending = queued().length;
     box.innerHTML =
-      '<p class="empty">مسجل دخول ✓ القائمة: ' + (pl ? 'Kaser Tube History' : 'هتتعمل أول مزامنة') + '<br>' +
-      'في الانتظار للرفع: ' + pending + ' فيديو · اتزامن قبل كده: ' + synced().length + '</p>' +
-      '<button id="syncNow">زامن دلوقتي</button> <button id="signOut">اخرج</button>';
+      '<div class="status"><i class="dot ok"></i><span>مسجل دخول ✓</span></div>' +
+      '<p class="muted">' + (pl ? 'قائمة Kaser Tube History متصلة' : 'القائمة هتتعمل أول مزامنة') +
+      ' · في الانتظار: ' + pending + ' · اتزامن: ' + synced().length + '</p>' +
+      '<div class="row-actions"><button id="syncNow" class="btn">زامن دلوقتي</button>' +
+      '<button id="signOut" class="btn ghost">خروج</button></div>' + errBlock;
     const sn = $('#syncNow');
     if (sn) sn.onclick = () => { syncStop = 0; syncTick(); toast('بزامن…'); };
     const so = $('#signOut');
-    if (so) so.onclick = async () => {
+    if (so) so.onclick = () => ask('تخرج من حساب جوجل؟ السجل اللي على الجهاز هيفضل زي ما هو.', 'خروج', async () => {
       try { await invoke('oauth_sign_out'); } catch (e) {}
       acctSigned = false;
+      authErrSet('');
       toast('خرجت');
-      renderSettings();
-    };
+      renderAcct();
+    });
   }
 
   function setTab(t) {
     tab = t;
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-    if (t === 'home') { store.key ? load('home') : renderSettings(); }
+    if (t === 'home') { store.key ? load('home') : renderHome(); }
     else if (t === 'foryou') forYou();
     else if (t === 'search') { items = []; renderSearch(); if (lastQuery) load('search'); }
     else if (t === 'history') renderHistory();
@@ -766,9 +864,11 @@
   });
 
   // Boot: check the account quietly, then push anything waiting.
-  if (invoke && store.clientId) {
+  const sheetEl = $('#sheet');
+  if (sheetEl) sheetEl.onclick = (e) => { if (e.target.id === 'sheet') sheetEl.classList.add('hidden'); };
+  if (invoke) {
     invoke('oauth_status').then((st) => {
-      acctSigned = !!(st && st.signed_in);
+      acctSigned = !!(st && st.signed_in && ((st.expires_in || 0) > 0 || st.has_refresh));
       if (acctSigned) syncTick();
     }).catch(() => {});
   }
