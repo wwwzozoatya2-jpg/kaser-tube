@@ -366,14 +366,37 @@ async fn oauth_exchange(
     Ok(json!({ "signed_in": true, "scope": t.scope }))
 }
 
+/// Stores an access token handed over by the native Google sign-in (no refresh token: the SDK
+/// refreshes silently, so the app asks it again instead of keeping a long-lived secret).
+#[tauri::command]
+fn oauth_set_token(
+    app: tauri::AppHandle,
+    token: String,
+    expires_in: Option<i64>,
+) -> Result<Value, String> {
+    let access = token.trim().to_string();
+    if access.is_empty() {
+        return Err("empty_token".to_string());
+    }
+    let t = Tokens {
+        access,
+        refresh: String::new(),
+        expires_at: now_secs() + expires_in.unwrap_or(3300).clamp(60, 7200) - 60,
+        scope: String::new(),
+    };
+    save_tokens(&app, &t)?;
+    Ok(json!({ "signed_in": true, "expires_in": (t.expires_at - now_secs()).max(0) }))
+}
+
 #[tauri::command]
 fn oauth_status(app: tauri::AppHandle) -> Value {
     match load_tokens(&app) {
         Some(t) => json!({
             "signed_in": !t.access.is_empty() || !t.refresh.is_empty(),
-            "scope": t.scope
+            "scope": t.scope,
+            "expires_in": (t.expires_at - now_secs()).max(0)
         }),
-        None => json!({ "signed_in": false, "scope": "" }),
+        None => json!({ "signed_in": false, "scope": "", "expires_in": 0 }),
     }
 }
 
@@ -587,6 +610,7 @@ async fn rate_video(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_google_auth::init())
         .invoke_handler(tauri::generate_handler![
             trending,
             search,
@@ -594,6 +618,7 @@ pub fn run() {
             channel_uploads,
             oauth_url,
             oauth_exchange,
+            oauth_set_token,
             oauth_status,
             oauth_sign_out,
             history_playlist,
