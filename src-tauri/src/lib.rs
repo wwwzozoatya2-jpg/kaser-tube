@@ -2,19 +2,26 @@ use serde_json::{json, Value};
 
 const API: &str = "https://www.googleapis.com/youtube/v3";
 
-/// One call to the YouTube Data API v3. The API key comes from the app's settings on the device.
+/// Read-only proxy for the YouTube Data API. The API key lives in the Worker, so the app ships
+/// without one and nobody has to paste anything on the phone. Only used when the hidden manual
+/// key is empty.
+const PROXY: &str = "https://kaser-tube-api.www-zozoatya.workers.dev";
+
+/// One read call to the YouTube Data API v3. Goes through the proxy by default; if the owner typed
+/// a key into the hidden fallback field, it goes straight to Google with that key instead.
 async fn get(path: &str, params: &[(&str, String)], key: &str) -> Result<Value, String> {
-    if key.trim().is_empty() {
-        return Err("no_key".to_string());
-    }
+    let typed = key.trim();
     let mut query: Vec<(&str, String)> = params.to_vec();
-    query.push(("key", key.trim().to_string()));
+    if !typed.is_empty() {
+        query.push(("key", typed.to_string()));
+    }
+    let base = if typed.is_empty() { PROXY } else { API };
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
     let response = client
-        .get(format!("{}/{}", API, path))
+        .get(format!("{}/{}", base, path))
         .query(&query)
         .send()
         .await
