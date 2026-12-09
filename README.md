@@ -25,6 +25,18 @@ Android YouTube app, Rust core (Tauri 2) + webview UI. Package: `com.kaser.tube`
 - Account section: stores an Android OAuth client id for the official sign-in that comes in v0.3.
   No secret is involved or stored.
 
+## v0.3
+- One-tap Google sign-in on Android through Google Play Services (Credential Manager + AuthorizationClient).
+  No browser redirect, no paste, no client secret stored in the app.
+- Needs two OAuth clients in the same Google Cloud project: an Android client (package `com.kaser.tube`
+  plus the signing SHA-1, used by Google to verify the app) and a Web application client, whose ID is the
+  one typed into Settings. Only the Web client ID goes to the SDK; passing the Android one fails with a
+  cancelled sign-in.
+- Access tokens only. The app asks the SDK for a fresh token when one is close to expiring instead of
+  keeping a refresh token on the device.
+- With sign-in: the "Kaser Tube History" private playlist sync, likes and subscribe act on the signed-in
+  account through the official YouTube Data API.
+
 ## Build
 `.github/workflows/release.yml` (workflow_dispatch, input `tag` like `v0.2.0`).
 Secrets: `TUBE_KEYSTORE_B64`, `TUBE_KEYSTORE_PASSWORD`. Asset: `KaserTube-Android-arm64.apk`.
