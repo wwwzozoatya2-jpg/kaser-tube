@@ -186,3 +186,10 @@ details.acc[open]>summary::after{transform:rotate(-90deg)}
 #cc.on{background:var(--red);color:#fff}
 #back,#fs,#cc,#pset{transition:opacity .18s}
 #player.hidebar #back,#player.hidebar #fs,#player.hidebar #cc,#player.hidebar #pset{opacity:0;pointer-events:none}
+
+/* pull to refresh */
+#ptr{position:fixed;top:calc(112px + env(safe-area-inset-top));left:50%;width:38px;height:38px;border-radius:19px;background:#1c2024;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;z-index:60;opacity:0;pointer-events:none;transform:translate(-50%,-46px);transition:opacity .14s ease}
+#ptr.on{opacity:1}
+#ptr .spin{width:16px;height:16px;border-radius:8px;border:2px solid #4a5057;border-top-color:var(--red)}
+#ptr.busy .spin{animation:ptrspin .8s linear infinite}
+@keyframes ptrspin{to{transform:rotate(360deg)}}

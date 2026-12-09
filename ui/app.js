@@ -76,6 +76,53 @@
   function searchRemove(q) { writeList('kt_searches', searches().filter((s) => s.q !== q)); }
   function searchClear() { writeList('kt_searches', []); }
 
+  // ---- the channels he actually opens, counted on this device ----
+  // History answers "what did I watch recently"; this answers "which channels do I keep going back to",
+  // and it does not get trimmed away when history fills up.
+  const OPEN_MAX = 200;
+  const HIDE_MAX = 500;
+  function opensLoad() {
+    try {
+      const o = JSON.parse(localStorage.getItem('kt_chopen') || '{}');
+      return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+    } catch (e) { return {}; }
+  }
+  function openBump(channelId, name) {
+    if (!channelId) return;
+    const o = opensLoad();
+    const cur = o[channelId] || {};
+    o[channelId] = { n: (cur.n || 0) + 1, at: Date.now(), t: name || cur.t || '' };
+    const keep = Object.keys(o).sort((a, b) => (o[b].at || 0) - (o[a].at || 0)).slice(0, OPEN_MAX);
+    const out = {};
+    keep.forEach((k) => { out[k] = o[k]; });
+    try { localStorage.setItem('kt_chopen', JSON.stringify(out)); } catch (e) {}
+  }
+  function opensRanked() {
+    const o = opensLoad();
+    return Object.keys(o).sort((a, b) => ((o[b].n || 0) - (o[a].n || 0)) || ((o[b].at || 0) - (o[a].at || 0)));
+  }
+
+  // ---- channels he asked never to see in the home feed ----
+  function hiddenIds() { return readList('kt_hidech').filter(Boolean); }
+  function hiddenSet() { const s = {}; hiddenIds().forEach((c) => { s[c] = 1; }); return s; }
+  function hideChannel(channelId) {
+    if (!channelId) return;
+    const list = hiddenIds().filter((c) => c !== channelId);
+    list.unshift(channelId);
+    writeList('kt_hidech', list.slice(0, HIDE_MAX));
+    try {
+      const c = JSON.parse(localStorage.getItem('kt_feed') || 'null');
+      if (c && Array.isArray(c.items)) {
+        c.items = c.items.filter((v) => v.channelId !== channelId);
+        localStorage.setItem('kt_feed', JSON.stringify(c));
+      }
+    } catch (e) {}
+  }
+  function unhideAll() {
+    writeList('kt_hidech', []);
+    try { localStorage.removeItem('kt_feed'); } catch (e) {}
+  }
+
 
   // ---- Google Takeout import: his own export, read on the device ----
   // Takeout writes one record per event: header, title, titleUrl, subtitles, time,
@@ -284,7 +331,7 @@
       const pct = opts.progress && v.dur > 0 && v.pos > 0 ? Math.min(100, (v.pos / v.dur) * 100) : 0;
       const age = ago(v.published) || '';
       const initial = String(v.channel || '?').trim().charAt(0) || '?';
-      return '<a class="card" data-id="' + esc(v.id) + '">' +
+      return '<a class="card" data-id="' + esc(v.id) + '" data-ch="' + esc(v.channelId || '') + '">' +
         '<div class="thumb">' + (v.thumb
           ? '<img loading="lazy" src="' + esc(v.thumb) + '" alt="" onerror="this.remove()">'
           : '<div class="ph">▶</div>') +
@@ -367,7 +414,7 @@
   }
 
   // ---- the personalized home feed: his channels first, trending only as filler ----
-  const FEED_TTL = 30 * 60 * 1000;
+  const FEED_TTL = 15 * 60 * 1000;
   let feedBusy = false;
   function feedCache() {
     try {
@@ -378,6 +425,43 @@
   }
   function feedSave(list) {
     try { localStorage.setItem('kt_feed', JSON.stringify({ at: Date.now(), items: list.slice(0, 40) })); } catch (e) {}
+  }
+  // A channel's uploads are cached for a few minutes: a pull-to-refresh re-ranks the feed without
+  // paying for every channel again, and a normal open inside the feed cache costs nothing at all.
+  const UPCH_TTL = 60 * 60 * 1000;
+  const UPCH_KEEP = 6 * 60 * 60 * 1000;
+  let upchMem = null;
+  function upchLoad() {
+    if (upchMem) return upchMem;
+    let raw = {};
+    try {
+      const c = JSON.parse(localStorage.getItem('kt_upch') || 'null');
+      raw = (c && typeof c === 'object' && !Array.isArray(c)) ? c : {};
+    } catch (e) { raw = {}; }
+    const now = Date.now();
+    upchMem = {};
+    Object.keys(raw).forEach((k) => {
+      const e = raw[k];
+      if (e && e.at && now - e.at < UPCH_KEEP) upchMem[k] = e;
+    });
+    return upchMem;
+  }
+  function upchSave() {
+    const cache = upchLoad();
+    const keep = Object.keys(cache).sort((a, b) => (cache[b].at || 0) - (cache[a].at || 0)).slice(0, 80);
+    const out = {};
+    keep.forEach((k) => { out[k] = cache[k]; });
+    try { localStorage.setItem('kt_upch', JSON.stringify(out)); } catch (e) {}
+  }
+  async function channelUp(channelId, fresh) {
+    const cache = upchLoad();
+    const hit = cache[channelId];
+    if (!fresh && hit && hit.at && Date.now() - hit.at < UPCH_TTL && Array.isArray(hit.items)) return hit.items;
+    const r = await invoke('channel_uploads', { key: store.key, channelId: channelId });
+    const list = (r && r.items) || [];
+    cache[channelId] = { at: Date.now(), items: list.slice(0, 12) };
+    upchSave();
+    return list;
   }
   function renderFeed(cont) {
     const parts = [];
@@ -394,50 +478,96 @@
     if (feedBusy) return;
     feedBusy = true;
     if (!items.length) view.innerHTML = '<div class="empty">\u0628\u062c\u0647\u0632 \u0635\u0641\u062d\u062a\u0643\u2026</div>';
-    const diag = { subs: -1, likes: -1, mine: 0, err: '' };
+    const diag = { subs: -1, likes: -1, mine: 0, opens: 0, hidden: 0, chans: 0, err: '' };
     try {
       await ensureAccount();
+      const hidden = hiddenSet();
+      diag.hidden = hiddenIds().length;
       const watched = {};
       histLoad().forEach((v) => { watched[v.id] = 1; });
       const seen = {};
       const pool = [];
-      // w is how much this source is worth: his own channels always beat the filler.
-      const add = (list, n, w) => {
-        (list || []).slice(0, n).forEach((v) => {
-          if (v && v.id && !seen[v.id] && !watched[v.id]) { seen[v.id] = 1; v._w = w; pool.push(v); }
+      // _t is the tier, and the tier decides the order before anything else:
+      // 3 = a channel he opens, 2 = a channel he liked something from, 1 = a subscription,
+      // 0 = trending filler. Inside a tier the newest upload wins.
+      const addTier = (list, tier, per, chId) => {
+        let n = 0;
+        (list || []).forEach((v) => {
+          if (!v || !v.id || seen[v.id] || watched[v.id] || n >= per) return;
+          if (!v.channelId && chId) v.channelId = chId;
+          if (v.channelId && hidden[v.channelId]) return;
+          seen[v.id] = 1;
+          n += 1;
+          v._t = tier;
+          pool.push(v);
         });
       };
+      const used = {};
       const chans = [];
-      const hist = topChannels(4);
-      hist.forEach((c) => { if (chans.indexOf(c) < 0) chans.push(c); });
-      if (acctSigned) {
-        try {
-          const ids = await subsChannels();
-          diag.subs = ids.length;
-          ids.forEach((c) => { if (chans.indexOf(c) < 0 && chans.length < 8) chans.push(c); });
-        } catch (e) { diag.subs = -1; diag.err = 'subs: ' + String(e).slice(0, 160); }
-      }
-      const ups = await Promise.all(chans.slice(0, 8).map((c) =>
-        invoke('channel_uploads', { key: store.key, channelId: c }).catch(() => null)));
-      ups.forEach((r, i) => add(r && r.items, 12, i < hist.length ? 3 : 2));
+      const take = (c, tier) => { if (c && !used[c] && !hidden[c]) { used[c] = 1; chans.push([c, tier]); } };
+      const opened = opensRanked();
+      diag.opens = opened.length;
+      opened.slice(0, 6).forEach((c) => take(c, 3));
+      const likedCh = [];
       if (acctSigned) {
         try {
           const lk = await invoke('liked_videos', { clientId: store.clientId });
           const lkItems = (lk && lk.items) || [];
           diag.likes = lkItems.length;
-          add(lkItems, 8, 2);
-        } catch (e) { diag.likes = -1; diag.err = (diag.err ? diag.err + ' | ' : '') + 'likes: ' + String(e).slice(0, 160); }
+          addTier(lkItems, 2, 6);
+          const likedSeen = {};
+          lkItems.forEach((v) => {
+            if (v.channelId && !likedSeen[v.channelId]) { likedSeen[v.channelId] = 1; likedCh.push(v.channelId); }
+          });
+          likedCh.slice(0, 4).forEach((c) => take(c, 2));
+        } catch (e) { diag.likes = -1; diag.err = 'likes: ' + String(e).slice(0, 160); }
       }
+      if (acctSigned) {
+        try {
+          const ids = await subsChannels();
+          diag.subs = ids.length;
+          // 80 subscriptions cannot all be fetched per build, so the subscription slice rotates:
+          // every build covers the next few, and the channels he opens are always in it.
+          const rest = ids.filter((c) => !used[c] && !hidden[c]);
+          if (rest.length) {
+            let cur = 0;
+            try { cur = (+(localStorage.getItem('kt_subrot') || 0) || 0) % rest.length; } catch (e) { cur = 0; }
+            const got = [];
+            for (let i = 0; i < rest.length && got.length < 6; i += 1) got.push(rest[(cur + i) % rest.length]);
+            got.forEach((c) => take(c, 1));
+            try { localStorage.setItem('kt_subrot', String((cur + got.length) % rest.length)); } catch (e) {}
+          }
+        } catch (e) { diag.subs = -1; diag.err = (diag.err ? diag.err + ' | ' : '') + 'subs: ' + String(e).slice(0, 160); }
+      }
+      diag.chans = chans.length;
+      await Promise.all(chans.map((c) => channelUp(c[0], !!force).catch(() => null)));
+      // Every channel fetched in the last few hours stays in the pool, so the rotating subscription
+      // slice adds up instead of replacing what the feed already had.
+      const poolCache = upchLoad();
+      const openedSet = {};
+      opened.forEach((c) => { openedSet[c] = 1; });
+      const likedSet = {};
+      likedCh.forEach((c) => { likedSet[c] = 1; });
+      const seenCh = {};
+      const order = [];
+      chans.forEach((c) => { if (!seenCh[c[0]]) { seenCh[c[0]] = 1; order.push(c[0]); } });
+      Object.keys(poolCache).forEach((c) => { if (!seenCh[c]) { seenCh[c] = 1; order.push(c); } });
+      order.forEach((c) => {
+        const hit = poolCache[c];
+        if (!hit || !Array.isArray(hit.items) || !hit.items.length) return;
+        const tier = openedSet[c] ? 3 : (likedSet[c] ? 2 : 1);
+        addTier(hit.items, tier, tier === 3 ? 3 : 2, c);
+      });
       diag.mine = pool.length;
-      // Only fill the gap with trending, and never let it outrank his own videos.
+      // Trending is filler only: it goes after everything of his, never in front of it.
       if (pool.length && pool.length < 16) {
         try {
           const t = await invoke('trending', { key: store.key, region: store.region });
-          add(t && t.items, 16 - pool.length, 0);
+          addTier(t && t.items, 0, 16 - pool.length);
         } catch (e) {}
       }
-      const aff = affinity();
-      pool.sort((a, b) => (score(b, aff, watched) + (b._w || 0)) - (score(a, aff, watched) + (a._w || 0)));
+      const when = (v) => { const t = new Date(v.published || 0).getTime(); return isNaN(t) ? 0 : t; };
+      pool.sort((a, b) => ((b._t || 0) - (a._t || 0)) || (when(b) - when(a)));
       items = pool.slice(0, 40);
       diagSave(diag);
       if (!diag.mine) { renderEmptyFeed(); return; }
@@ -494,10 +624,12 @@
     if (!d) { el.textContent = '\u0627\u0644\u0631\u0626\u064a\u0633\u064a\u0629: \u0644\u0633\u0647 \u0645\u062a\u0628\u0646\u062a\u0634.'; return; }
     const t = new Date(d.at);
     const hh = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
-    el.innerHTML = '\u0627\u0634\u062a\u0631\u0627\u0643\u0627\u062a: ' + (d.subs < 0 ? '\u2014' : d.subs) +
-      ' \u00b7 \u0644\u0627\u064a\u0643\u0627\u062a: ' + (d.likes < 0 ? '\u2014' : d.likes) +
-      ' \u00b7 \u0645\u0646 \u062d\u0633\u0627\u0628\u0643: ' + (d.mine || 0) +
-      ' \u00b7 \u0622\u062e\u0631 \u0628\u0646\u0627\u0621: ' + hh +
+    el.innerHTML = 'اشتراكات: ' + (d.subs < 0 ? '—' : d.subs) +
+      ' · لايكات: ' + (d.likes < 0 ? '—' : d.likes) +
+      ' · من حسابك: ' + (d.mine || 0) +
+      ' · قنوات بتفتحها: ' + (d.opens || 0) +
+      ' · آخر بناء: ' + hh +
+      (d.hidden ? '<br>قنوات مخفية: ' + d.hidden : '') +
       (d.err ? '<br><span style="color:#ff8a80">' + esc(d.err) + '</span>' : '');
   }
 
@@ -581,7 +713,30 @@
     $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
   }
 
-  const APP_VER = '0.6.3';
+  // Long-press or the ⋮ on a card: get this channel out of the home feed for good.
+  function hideAsk(channelId, name) {
+    if (!channelId) { toast('مش عارف القناة دي'); return; }
+    ask('مش عايز أشوف "' + (name || 'القناة دي') + '" في الرئيسية؟ هتتشال من كل بناء جديد للرئيسية، وتقدر ترجّعها من الإعدادات.', 'شيلها', () => {
+      hideChannel(channelId);
+      toast('اتشالت من الرئيسية');
+      if (tab === 'home') { items = items.filter((v) => v.channelId !== channelId); renderFeed(continueWatching()); }
+    });
+  }
+
+  function renderHiddenBox() {
+    const el = $('#hideBox');
+    if (!el) return;
+    const n = hiddenIds().length;
+    if (!n) {
+      el.innerHTML = 'مفيش قنوات مخفية. في الرئيسية: اضغط مطوّل على أي فيديو، أو على ⋮ جنبه، عشان تشيل قناته.';
+      return;
+    }
+    el.innerHTML = 'مخفي ' + n + ' قناة.<br><button class="btn ghost wide" id="unhideAll">رجّع كل القنوات المخفية</button>';
+    const b = $('#unhideAll');
+    if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
+  }
+
+  const APP_VER = '0.6.4';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -596,6 +751,7 @@
     view.innerHTML = '<div class="set">' +
       cardBox('الدولة للترند', '<select id="rg" class="inp">' + opts + '</select>') +
       '<div class="setcard"><div class="sc-h">الحساب</div><div id="acctBody"><p class="muted">بتحقق…</p></div><div id="diagLine" class="muted"></div></div>' +
+      cardBox('الرئيسية', '<div id="hideBox" class="muted">…</div>') +
       cardBox('استيراد سجلك من Google Takeout',
         '<input id="takeout" class="hidden" type="file" accept=".json,application/json" multiple>' +
         '<button id="takeoutBtn" class="btn wide ghost">اختار ملف السجل</button>' +
@@ -619,6 +775,7 @@
     bindVer();
     renderAcct();
     renderDiag();
+    renderHiddenBox();
   }
 
   // The manual key is a fallback for the day the proxy is down. It stays off the screen unless the
@@ -1060,7 +1217,80 @@
     load('search');
   };
 
+  // ---- pull to refresh on the home feed ----
+  let ptr = { y: 0, on: false, pull: 0, busy: false };
+  function ptrPaint(busy) {
+    const el = $('#ptr');
+    if (!el) return;
+    const p = busy ? 46 : ptr.pull;
+    const r = view.getBoundingClientRect();
+    el.style.top = Math.round(r.top + 8) + 'px';
+    el.classList.toggle('busy', !!busy);
+    el.classList.toggle('on', !!busy || p > 8);
+    el.style.transform = 'translate(-50%,' + Math.round(Math.max(0, p - 12)) + 'px)';
+    view.style.transform = p > 0 ? 'translateY(' + Math.round(p) + 'px)' : '';
+  }
+  view.addEventListener('touchstart', (e) => {
+    if (ptr.busy || tab !== 'home' || e.touches.length !== 1 || view.scrollTop > 0) return;
+    ptr = { y: e.touches[0].clientY, on: true, pull: 0, busy: false };
+  }, { passive: true });
+  view.addEventListener('touchmove', (e) => {
+    if (!ptr.on || ptr.busy) return;
+    const dy = e.touches[0].clientY - ptr.y;
+    if (dy <= 0) { ptr.on = false; ptr.pull = 0; ptrPaint(false); return; }
+    ptr.pull = Math.min(110, dy * 0.6);
+    ptrPaint(false);
+    if (dy > 12 && e.cancelable) e.preventDefault();
+  }, { passive: false });
+  view.addEventListener('touchend', () => {
+    if (!ptr.on || ptr.busy) return;
+    const pulled = ptr.pull;
+    ptr.on = false;
+    ptr.pull = 0;
+    if (pulled < 62) { ptrPaint(false); return; }
+    ptr.busy = true;
+    ptrPaint(true);
+    items = [];
+    Promise.resolve(feed(true)).catch(() => {}).then(() => {
+      setTimeout(() => { ptr.busy = false; ptrPaint(false); }, 400);
+    });
+  }, { passive: true });
+
+  // ---- long-press on a card: get that channel out of the home feed ----
+  let lpTimer = 0;
+  let lpFired = false;
+  let lpAt = { x: 0, y: 0 };
+  view.addEventListener('touchstart', (e) => {
+    const card = e.target.closest('.card');
+    if (!card || e.touches.length !== 1) return;
+    lpFired = false;
+    lpAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    clearTimeout(lpTimer);
+    lpTimer = setTimeout(() => {
+      lpTimer = 0;
+      lpFired = true;
+      const v = items.find((x) => x.id === card.dataset.id);
+      hideAsk(card.dataset.ch, (v && v.channel) || '');
+    }, 550);
+  }, { passive: true });
+  view.addEventListener('touchmove', (e) => {
+    if (!lpTimer) return;
+    const t = e.touches[0];
+    if (!t || Math.abs(t.clientX - lpAt.x) > 12 || Math.abs(t.clientY - lpAt.y) > 12) { clearTimeout(lpTimer); lpTimer = 0; }
+  }, { passive: true });
+  view.addEventListener('touchend', () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = 0; } }, { passive: true });
+
   view.addEventListener('click', (e) => {
+    if (lpFired) { lpFired = false; e.preventDefault(); e.stopPropagation(); return; }
+    const dots = e.target.closest('.cdots');
+    if (dots) {
+      e.preventDefault();
+      e.stopPropagation();
+      const card = dots.closest('.card');
+      const v = card ? items.find((x) => x.id === card.dataset.id) : null;
+      hideAsk(card && card.dataset.ch, (v && v.channel) || '');
+      return;
+    }
     const rm = e.target.closest('[data-remove]');
     if (rm) { e.preventDefault(); e.stopPropagation(); histRemove(rm.dataset.remove); renderHistory(); return; }
     const drop = e.target.closest('[data-drop]');
@@ -1072,6 +1302,7 @@
     if (!c) return;
     const id = c.dataset.id;
     const v = items.find((x) => x.id === id) || histFind(id);
+    if (v && v.channelId) openBump(v.channelId, v.channel);
     openVideo(id, v);
   });
 
@@ -1387,7 +1618,8 @@
     watching = false;
     currentId = '';
     relKey = '';
-    if (tab === 'home') renderHome(); else if (tab === 'history') renderHistory();
+    if (tab === 'home') { if (items.length) renderFeed(continueWatching()); else renderHome(); }
+    else if (tab === 'history') renderHistory();
   }
   $('#fs').onclick = () => setFull(!$('#watch').classList.contains('full'));
   $('#pset').onclick = () => openPlayerSheet();
