@@ -8,12 +8,15 @@
   let items = [];
   let next = null;
 
+  // Public by design (it is visible in every OAuth request), so it ships with the app.
+  const DEFAULT_WEB_CLIENT_ID = '1055110368783-d0db9ekn9tjib7ei029qm59le9enme23.apps.googleusercontent.com';
+
   const store = {
     get key() { return localStorage.getItem('kt_key') || ''; },
     set key(v) { localStorage.setItem('kt_key', v); },
     get region() { return localStorage.getItem('kt_region') || 'EG'; },
     set region(v) { localStorage.setItem('kt_region', v); },
-    get clientId() { return localStorage.getItem('kt_clientid') || ''; },
+    get clientId() { return localStorage.getItem('kt_clientid') || DEFAULT_WEB_CLIENT_ID; },
     set clientId(v) { localStorage.setItem('kt_clientid', v); },
   };
 
