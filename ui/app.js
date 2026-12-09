@@ -387,50 +387,118 @@
     fillChannelMeta();
   }
   async function feed(force) {
-    if (!invoke) { view.innerHTML = '<div class="err">التطبيق لازم يشتغل داخل Kaser Tube.</div>'; return; }
+    if (!invoke) { view.innerHTML = '<div class="err">\u0627\u0644\u062a\u0637\u0628\u064a\u0642 \u0644\u0627\u0632\u0645 \u064a\u0634\u062a\u063a\u0644 \u062f\u0627\u062e\u0644 Kaser Tube.</div>'; return; }
     const cont = continueWatching();
     const cached = force ? null : feedCache();
     if (cached) { items = cached; renderFeed(cont); return; }
     if (feedBusy) return;
     feedBusy = true;
-    if (!items.length) view.innerHTML = '<div class="empty">بجهز صفحتك…</div>';
+    if (!items.length) view.innerHTML = '<div class="empty">\u0628\u062c\u0647\u0632 \u0635\u0641\u062d\u062a\u0643\u2026</div>';
+    const diag = { subs: -1, likes: -1, mine: 0, err: '' };
     try {
+      await ensureAccount();
       const watched = {};
       histLoad().forEach((v) => { watched[v.id] = 1; });
       const seen = {};
       const pool = [];
-      const add = (list, n) => {
+      // w is how much this source is worth: his own channels always beat the filler.
+      const add = (list, n, w) => {
         (list || []).slice(0, n).forEach((v) => {
-          if (v && v.id && !seen[v.id] && !watched[v.id]) { seen[v.id] = 1; pool.push(v); }
+          if (v && v.id && !seen[v.id] && !watched[v.id]) { seen[v.id] = 1; v._w = w; pool.push(v); }
         });
       };
       const chans = [];
-      topChannels(4).forEach((c) => { if (chans.indexOf(c) < 0) chans.push(c); });
+      const hist = topChannels(4);
+      hist.forEach((c) => { if (chans.indexOf(c) < 0) chans.push(c); });
       if (acctSigned) {
         try {
           const ids = await subsChannels();
+          diag.subs = ids.length;
           ids.forEach((c) => { if (chans.indexOf(c) < 0 && chans.length < 8) chans.push(c); });
-        } catch (e) {}
+        } catch (e) { diag.subs = -1; diag.err = 'subs: ' + String(e).slice(0, 160); }
       }
       const ups = await Promise.all(chans.slice(0, 8).map((c) =>
         invoke('channel_uploads', { key: store.key, channelId: c }).catch(() => null)));
-      ups.forEach((r) => add(r && r.items, 12));
+      ups.forEach((r, i) => add(r && r.items, 12, i < hist.length ? 3 : 2));
       if (acctSigned) {
-        try { const lk = await invoke('liked_videos', { clientId: store.clientId }); add(lk && lk.items, 8); } catch (e) {}
+        try {
+          const lk = await invoke('liked_videos', { clientId: store.clientId });
+          const lkItems = (lk && lk.items) || [];
+          diag.likes = lkItems.length;
+          add(lkItems, 8, 2);
+        } catch (e) { diag.likes = -1; diag.err = (diag.err ? diag.err + ' | ' : '') + 'likes: ' + String(e).slice(0, 160); }
       }
-      if (pool.length < 12) {
-        try { const t = await invoke('trending', { key: store.key, region: store.region }); add(t && t.items, 25); } catch (e) {}
+      diag.mine = pool.length;
+      // Only fill the gap with trending, and never let it outrank his own videos.
+      if (pool.length && pool.length < 16) {
+        try {
+          const t = await invoke('trending', { key: store.key, region: store.region });
+          add(t && t.items, 16 - pool.length, 0);
+        } catch (e) {}
       }
       const aff = affinity();
-      pool.sort((a, b) => score(b, aff, watched) - score(a, aff, watched));
+      pool.sort((a, b) => (score(b, aff, watched) + (b._w || 0)) - (score(a, aff, watched) + (a._w || 0)));
       items = pool.slice(0, 40);
+      diagSave(diag);
+      if (!diag.mine) { renderEmptyFeed(); return; }
       feedSave(items);
       renderFeed(cont);
     } catch (e) {
+      diag.err = String(e).slice(0, 200);
+      diagSave(diag);
       view.innerHTML = '<div class="err">' + esc(errText(e)).replace(/\n/g, '<br>') + '</div>';
     } finally {
       feedBusy = false;
     }
+  }
+
+  // The home tab renders before the boot check has settled, so the feed asks once and waits:
+  // without this it decides he is signed out and silently drops his subscriptions and likes.
+  let acctChecked = false;
+  async function ensureAccount() {
+    if (acctChecked) return acctSigned;
+    acctChecked = true;
+    if (!invoke) return false;
+    try {
+      const ok = await ensureToken();
+      if (ok) { acctSigned = true; return true; }
+      const st = await invoke('oauth_status');
+      acctSigned = !!(st && st.signed_in && ((st.expires_in || 0) > 0 || st.has_refresh));
+    } catch (e) { acctSigned = false; }
+    return acctSigned;
+  }
+
+  function renderEmptyFeed() {
+    const why = acctSigned
+      ? '\u0627\u0644\u062d\u0633\u0627\u0628 \u0627\u0644\u0644\u064a \u0645\u0633\u062c\u0644 \u062f\u062e\u0648\u0644 \u0645\u0641\u064a\u0634 \u0639\u0644\u064a\u0647 \u0627\u0634\u062a\u0631\u0627\u0643\u0627\u062a \u0648\u0644\u0627 \u0644\u0627\u064a\u0643\u0627\u062a\u060c \u0648\u0645\u0641\u064a\u0634 \u0641\u064a\u062f\u064a\u0648\u0647\u0627\u062a \u0627\u062a\u0641\u0631\u062c\u062a \u0639\u0644\u064a\u0647\u0627 \u0647\u0646\u0627 \u0644\u0633\u0647.'
+      : '\u0645\u0634 \u0645\u0633\u062c\u0644 \u062f\u062e\u0648\u0644\u060c \u0641\u0645\u0641\u064a\u0634 \u0627\u0634\u062a\u0631\u0627\u0643\u0627\u062a \u0648\u0644\u0627 \u0644\u0627\u064a\u0643\u0627\u062a \u0623\u0642\u0631\u0627\u0647\u0627.';
+    view.innerHTML = '<div class="setcard" style="margin-top:8px"><div class="sc-h">\u0635\u0641\u062d\u062a\u0643 \u0641\u0627\u0636\u064a\u0629</div>' +
+      '<p class="muted" style="margin-top:0">' + why + '</p>' +
+      '<p class="muted">\u0645\u0634 \u0647\u062d\u0637 \u0641\u064a\u062f\u064a\u0648\u0647\u0627\u062a \u0639\u0634\u0648\u0627\u0626\u064a\u0629 \u0639\u0634\u0627\u0646 \u062a\u0628\u0627\u0646 \u0645\u0644\u064a\u0627\u0646\u0629. \u0627\u062a\u0641\u0631\u062c \u0639\u0644\u0649 \u0643\u0627\u0645 \u0641\u064a\u062f\u064a\u0648 \u0647\u0646\u0627 \u0623\u0648 \u0627\u0634\u062a\u0631\u0643 \u0641\u064a \u0642\u0646\u0627\u0648\u0627\u062a\u060c \u0648\u0627\u0644\u0635\u0641\u062d\u0629 \u0647\u062a\u062a\u0628\u0646\u0649 \u0644\u0648\u062d\u062f\u0647\u0627.</p>' +
+      '<button class="btn wide" id="goAcct">' + (acctSigned ? '\u0627\u0644\u062d\u0633\u0627\u0628 \u0648\u0627\u0644\u062a\u0633\u062c\u064a\u0644' : '\u0633\u062c\u0651\u0644 \u062f\u062e\u0648\u0644 \u0628\u062c\u0648\u062c\u0644') + '</button>' +
+      '<button class="btn wide ghost" id="goTrend">\u0648\u0631\u064a\u0646\u064a \u0627\u0644\u062a\u0631\u0646\u062f \u0628\u062f\u0644 \u0643\u062f\u0647</button></div>';
+    const a = $('#goAcct');
+    if (a) a.onclick = () => setTab('you');
+    const t = $('#goTrend');
+    if (t) t.onclick = () => { items = []; load('home'); };
+  }
+
+  function diagSave(d) {
+    try { localStorage.setItem('kt_feeddiag', JSON.stringify(Object.assign({ at: Date.now() }, d))); } catch (e) {}
+  }
+  function renderDiag() {
+    const el = $('#diagLine');
+    if (!el) return;
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem('kt_feeddiag') || 'null'); } catch (e) {}
+    if (!d) { el.textContent = '\u0627\u0644\u0631\u0626\u064a\u0633\u064a\u0629: \u0644\u0633\u0647 \u0645\u062a\u0628\u0646\u062a\u0634.'; return; }
+    const t = new Date(d.at);
+    const hh = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+    el.innerHTML = '\u0627\u0634\u062a\u0631\u0627\u0643\u0627\u062a: ' + (d.subs < 0 ? '\u2014' : d.subs) +
+      ' \u00b7 \u0644\u0627\u064a\u0643\u0627\u062a: ' + (d.likes < 0 ? '\u2014' : d.likes) +
+      ' \u00b7 \u0645\u0646 \u062d\u0633\u0627\u0628\u0643: ' + (d.mine || 0) +
+      ' \u00b7 \u0622\u062e\u0631 \u0628\u0646\u0627\u0621: ' + hh +
+      (d.err ? '<br><span style="color:#ff8a80">' + esc(d.err) + '</span>' : '');
   }
 
   function renderHome() {
@@ -513,7 +581,7 @@
     $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
   }
 
-  const APP_VER = '0.6.2';
+  const APP_VER = '0.6.3';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -527,7 +595,7 @@
     const opts = COUNTRIES.map((c) => '<option value="' + c[0] + '"' + (store.region === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('');
     view.innerHTML = '<div class="set">' +
       cardBox('الدولة للترند', '<select id="rg" class="inp">' + opts + '</select>') +
-      '<div class="setcard"><div class="sc-h">الحساب</div><div id="acctBody"><p class="muted">بتحقق…</p></div></div>' +
+      '<div class="setcard"><div class="sc-h">الحساب</div><div id="acctBody"><p class="muted">بتحقق…</p></div><div id="diagLine" class="muted"></div></div>' +
       cardBox('استيراد سجلك من Google Takeout',
         '<input id="takeout" class="hidden" type="file" accept=".json,application/json" multiple>' +
         '<button id="takeoutBtn" class="btn wide ghost">اختار ملف السجل</button>' +
@@ -550,6 +618,7 @@
     if (tk) tk.onchange = () => importFiles(tk.files);
     bindVer();
     renderAcct();
+    renderDiag();
   }
 
   // The manual key is a fallback for the day the proxy is down. It stays off the screen unless the
@@ -870,14 +939,14 @@
   function renderYou() {
     const h = histLoad();
     view.innerHTML =
-      section('الحساب', '<div class="setcard"><div id="acctBody"><p class="muted">بتحقق…</p></div></div>') +
+      section('الحساب', '<div class="setcard"><div id="acctBody"><p class="muted">بتحقق…</p></div><div id="diagLine" class="muted"></div></div>') +
       section('فيديوهات عجبتني', '<div id="likedBox"><p class="muted">بجيب…</p></div>') +
       section('قوائم التشغيل', '<div id="plBox"><p class="muted">بجيب…</p></div>') +
       section('السجل', h.length
         ? cards(h.slice(0, 12), { progress: true, remove: true }) + '<button class="link" id="clearHist">امسح السجل كله</button>'
         : '<div class="empty">السجل فاضي. بيتحفظ على الجهاز بس.</div>') +
       '<button class="btn wide ghost" id="goSettings">الإعدادات</button>';
-    renderAcct();
+    ensureAccount().then(() => { renderAcct(); renderDiag(); });
     const c = $('#clearHist');
     if (c) c.onclick = () => ask('تمسح السجل كله من الجهاز؟', 'امسح', () => { histClear(); renderYou(); toast('اتمسح'); });
     const g = $('#goSettings');
