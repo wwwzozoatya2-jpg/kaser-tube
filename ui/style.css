@@ -44,3 +44,22 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--txt); font
 }
 #dim { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; z-index:50; transition:opacity .05s; }
 #toast { position:fixed; bottom:80px; left:50%; transform:translateX(-50%); background:#333; padding:9px 16px; border-radius:18px; z-index:60; font-size:14px; max-width:90%; }
+
+.sec { margin:0 0 18px; }
+.sec-h { display:flex; justify-content:space-between; align-items:baseline; font-weight:700; font-size:15px; margin:2px 2px 10px; }
+.sec-h span { color:var(--dim); font-weight:400; font-size:12px; }
+.card.row { position:relative; }
+.bar { position:absolute; left:0; right:0; bottom:0; height:3px; background:rgba(255,255,255,.25); }
+.bar i { display:block; height:100%; background:var(--red); }
+.card .x { position:absolute; top:6px; left:6px; width:28px; height:28px; border-radius:14px; border:0; background:rgba(0,0,0,.65); color:#fff; font-size:13px; z-index:4; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; }
+.chip { display:inline-flex; align-items:center; gap:7px; background:var(--card); color:var(--txt); border:0; border-radius:16px; padding:8px 12px; font-size:13.5px; }
+.chip i { font-style:normal; color:var(--dim); font-size:11px; }
+.link { background:none; border:0; color:var(--dim); font-size:13px; padding:8px 2px; text-decoration:underline; }
+.acct { margin-top:20px; border-top:1px solid #2a2a2e; padding-top:4px; }
+.set input[type=file] { padding:8px; font-size:12.5px; direction:ltr; width:100%; color:var(--dim); }
+
+/* account + sign-in */
+.acct textarea { width: 100%; box-sizing: border-box; background: #141414; color: #eee; border: 1px solid #333; border-radius: 8px; padding: 8px; font: 11px/1.4 ui-monospace, monospace; margin: 6px 0; }
+.acct #authBox { margin-top: 8px; }
+.acct .chips { margin-top: 8px; }
