@@ -401,8 +401,8 @@
       '<input id="takeout" type="file" accept=".json,application/json" multiple>' +
       '<p class="empty" id="takeoutNote"></p></div>' +
       '<div class="acct"><label>الحساب</label>' +
-      '<p class="empty">التسجيل الرسمي بجوجل: عشان سجل المشاهدة يتزامن مع قائمة خاصة على حسابك، واللايك والاشتراك يشتغلوا. محتاج Client ID من Google Cloud، ومفيش أي سر أو كلمة سر بتتخزن هنا.</p>' +
-      '<input id="cid" dir="ltr" placeholder="1234.apps.googleusercontent.com" value="' + esc(store.clientId) + '">' +
+      '<p class="empty">تسجيل الدخول بجوجل بضغطة واحدة: بيفتح حسابك في جوجل وترجع للتطبيق مسجل. بعدها سجل المشاهدة يتزامن مع قائمة خاصة على حسابك، واللايك والاشتراك يشتغلوا. محتاج <b>Web client ID</b> من Google Cloud (مش الـ Android client)، ومفيش أي سر أو كلمة سر بتتخزن هنا.</p>' +
+      '<input id="cid" dir="ltr" placeholder="1234-abc.apps.googleusercontent.com" value="' + esc(store.clientId) + '">' +
       '<div id="authBox"><p class="empty">بتحقق…</p></div></div>' +
       '</div>';
     $('#save').onclick = () => {
@@ -446,8 +446,7 @@
     if (!q.length) return;
     syncing = true;
     try {
-      const st = await invoke('oauth_status');
-      if (!st || !st.signed_in) return;
+      if (!(await ensureToken())) return;
       let pl = localStorage.getItem('kt_pl') || '';
       if (!pl) {
         const made = await invoke('history_playlist', { clientId: store.clientId, title: HISTORY_PL });
@@ -489,70 +488,60 @@
     }
   }
 
-  function b64url(bytes) {
-    let s = '';
-    bytes.forEach((b) => { s += String.fromCharCode(b); });
-    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  }
-  async function pkce() {
-    const rnd = new Uint8Array(32);
-    crypto.getRandomValues(rnd);
-    const verifier = b64url(rnd);
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-    return { verifier: verifier, challenge: b64url(new Uint8Array(digest)) };
+  // ---- one-tap Google sign-in through Play Services (Credential Manager) ----
+  const GOOGLE_SCOPES = [
+    'https://www.googleapis.com/auth/youtube.readonly',
+    'https://www.googleapis.com/auth/youtube.force-ssl',
+  ];
+
+  async function storeToken(r) {
+    if (!r || !r.accessToken) return false;
+    const left = r.expiresAt ? Math.max(60, r.expiresAt - Math.floor(Date.now() / 1000)) : 3300;
+    try {
+      await invoke('oauth_set_token', { token: r.accessToken, expiresIn: left });
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
-  function redirectFor(clientId) {
-    const num = String(clientId || '').split('-')[0].trim();
-    return num ? 'com.googleusercontent.apps.' + num + ':/oauth2redirect' : '';
+  // Asks the SDK for a fresh access token. Silent when consent is still granted.
+  async function ensureToken() {
+    if (!invoke || !store.clientId) return false;
+    let st = null;
+    try { st = await invoke('oauth_status'); } catch (e) {}
+    if (st && st.signed_in && (st.expires_in || 0) > 120) return true;
+    try {
+      const r = await invoke('plugin:google-auth|refresh_token', {
+        payload: { clientId: store.clientId, scopes: GOOGLE_SCOPES },
+      });
+      if (await storeToken(r)) { acctSigned = true; return true; }
+    } catch (e) {}
+    return false;
   }
 
   async function startAuth() {
-    if (!invoke) return;
-    if (!store.clientId) { toast('حط الـ Client ID الأول واحفظ'); return; }
+    if (!invoke) { toast('التطبيق لازم يشتغل داخل Kaser Tube'); return; }
+    if (!store.clientId) { toast('حط الـ Web client ID الأول واحفظ'); return; }
+    const box = $('#authBox');
+    if (box) box.innerHTML = '<p class="empty">بفتح حساب جوجل…</p>';
     try {
-      const p = await pkce();
-      const state = Math.random().toString(36).slice(2);
-      const url = await invoke('oauth_url', { clientId: store.clientId, codeChallenge: p.challenge, state: state });
-      authPending = { verifier: p.verifier, state: state };
-      const box = $('#authBox');
-      if (box) {
-        box.innerHTML =
-          '<p class="empty">افتح الرابط ده في متصفح الموبايل ووافق على الحساب. بعد الموافقة المتصفح هيرجعك لعنوان فيه code=... انسخ العنوان كله من شريط العنوان وحطه تحت.</p>' +
-          '<a class="link" dir="ltr" href="' + esc(url) + '" target="_blank" rel="noreferrer">افتح صفحة الموافقة</a>' +
-          '<textarea id="authUrl" dir="ltr" rows="3" readonly>' + esc(url) + '</textarea>' +
-          '<input id="authCode" dir="ltr" placeholder="com.googleusercontent.apps...?code=...">' +
-          '<button id="authDone">خلّص التسجيل</button>';
-        const done = $('#authDone');
-        if (done) done.onclick = finishAuth;
-      }
-    } catch (e) { toast('مقدرتش أبدأ التسجيل'); }
-  }
-
-  async function finishAuth() {
-    const raw = ($('#authCode') ? $('#authCode').value : '').trim();
-    if (!raw || !authPending) { toast('الصق العنوان اللي رجع من المتصفح'); return; }
-    let code = raw;
-    let redirect = '';
-    const m = raw.match(/[?&]code=([^&]+)/);
-    if (m) code = decodeURIComponent(m[1]);
-    const r = raw.match(/^([^?]+)\?/);
-    if (r) redirect = r[1];
-    if (!redirect) redirect = redirectFor(store.clientId);
-    if (!redirect) { toast('محتاج عنوان التحويل'); return; }
-    try {
-      const out = await invoke('oauth_exchange', {
-        clientId: store.clientId, code: code, verifier: authPending.verifier, redirectUri: redirect,
+      const r = await invoke('plugin:google-auth|sign_in', {
+        payload: { clientId: store.clientId, scopes: GOOGLE_SCOPES, flowType: 'native' },
       });
-      if (out && out.signed_in) {
-        authPending = null;
-        acctSigned = true;
-        toast('تم التسجيل');
-        renderSettings();
-        syncTick();
-      }
+      if (!(await storeToken(r))) throw new Error('token');
+      acctSigned = true;
+      toast('تم التسجيل');
+      renderSettings();
+      syncTick();
     } catch (e) {
-      toast('التسجيل فشل: ' + String(e || '').slice(0, 90));
+      const msg = String((e && e.message) || e || '');
+      let hint = 'التسجيل ماحصلش. جرّب تاني.';
+      if (msg.indexOf('28444') >= 0) hint = 'جوجل مش قادر يتأكد من التطبيق: الباكدج أو البصمة مش متطابقة.';
+      else if (/cancel/i.test(msg)) hint = 'اتلغى التسجيل. غالباً الـ Client ID مش Web application.';
+      else if (/network|unavailable/i.test(msg)) hint = 'مفيش نت، أو Google Play Services مش متاح.';
+      toast(hint);
+      refreshAcct();
     }
   }
 
@@ -563,11 +552,11 @@
     try { st = (await invoke('oauth_status')) || st; } catch (e) {}
     acctSigned = !!st.signed_in;
     if (!store.clientId) {
-      box.innerHTML = '<p class="empty">محتاج Client ID الأول. لما تحطه وتعمل حفظ، زر التسجيل هيظهر هنا.</p>';
+      box.innerHTML = '<p class="empty">محتاج الـ Web client ID الأول. لما تحطه وتعمل حفظ، زر التسجيل هيظهر هنا.</p>';
       return;
     }
     if (!acctSigned) {
-      box.innerHTML = '<p class="empty">سجّل دخول بجوجل عشان سجل المشاهدة يتزامن مع قائمة خاصة على حسابك (Kaser Tube History)، واللايك والاشتراك يشتغلوا. النسخة على الجهاز بتفضل موجودة في الحالتين.</p>' +
+      box.innerHTML = '<p class="empty">دوس زرار واحد: هيفتح حساب جوجل، تختار حسابك وتوافق، وترجع للتطبيق مسجل. بعدها سجل المشاهدة يتزامن مع قائمة خاصة على حسابك (Kaser Tube History)، واللايك والاشتراك يشتغلوا. النسخة على الجهاز بتفضل موجودة في الحالتين.</p>' +
         '<button id="signIn">سجّل دخول بجوجل</button>';
       const b = $('#signIn');
       if (b) b.onclick = startAuth;
@@ -753,17 +742,23 @@
     const like = e.target.closest('#likeBtn');
     if (like) {
       if (!store.clientId || !acctSigned) { toast('محتاج تسجيل دخول'); return; }
-      invoke('rate_video', { clientId: store.clientId, videoId: currentId, rating: 'like' })
-        .then(() => { like.textContent = '👍 اتسجل'; like.disabled = true; })
-        .catch(() => toast('اللايك ماحصلش'));
+      ensureToken().then((ok) => {
+        if (!ok) { toast('التسجيل انتهى، سجّل دخول تاني'); return; }
+        invoke('rate_video', { clientId: store.clientId, videoId: currentId, rating: 'like' })
+          .then(() => { like.textContent = '👍 اتسجل'; like.disabled = true; })
+          .catch(() => toast('اللايك ماحصلش'));
+      });
       return;
     }
     const sub = e.target.closest('#subBtn');
     if (sub) {
       if (!store.clientId || !acctSigned) { toast('محتاج تسجيل دخول'); return; }
-      invoke('subs_add', { clientId: store.clientId, channelId: sub.dataset.ch })
-        .then(() => { sub.textContent = 'مشترك ✓'; sub.disabled = true; })
-        .catch(() => toast('الاشتراك ماحصلش'));
+      ensureToken().then((ok) => {
+        if (!ok) { toast('التسجيل انتهى، سجّل دخول تاني'); return; }
+        invoke('subs_add', { clientId: store.clientId, channelId: sub.dataset.ch })
+          .then(() => { sub.textContent = 'مشترك ✓'; sub.disabled = true; })
+          .catch(() => toast('الاشتراك ماحصلش'));
+      });
     }
   });
 
