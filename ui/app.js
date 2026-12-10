@@ -736,7 +736,7 @@
     if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
   }
 
-  const APP_VER = '0.6.4';
+  const APP_VER = '0.6.5';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1319,6 +1319,82 @@
   function cmd(func, args) {
     try { frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: func, args: args || [] }), '*'); } catch (e) {}
   }
+
+  // Open a link in the phone's browser. The native opener is the reliable route on Android;
+  // the window.open fallback is for the harness and for the day the plugin is missing.
+  function openExternal(url) {
+    if (!url) return;
+    try {
+      const p = invoke && invoke('plugin:opener|open_url', { url: url });
+      if (p && p.catch) { p.catch(() => { try { window.open(url, '_blank'); } catch (e) {} }); return; }
+    } catch (e) {}
+    try { window.open(url, '_blank'); } catch (e) {}
+  }
+
+  // The embed URL is v0.5.0's, character for character: that is the build where playback worked.
+  // The cookie-less host is used only as a retry when the normal embed reports it cannot play.
+  function embedUrl(id, resume, nocookie) {
+    const base = nocookie ? 'https://www.youtube-nocookie.com/embed/' : 'https://www.youtube.com/embed/';
+    return base + encodeURIComponent(id) +
+      '?autoplay=1&playsinline=1&rel=0&enablejsapi=1' + (resume || '') +
+      '&origin=' + encodeURIComponent(location.origin);
+  }
+
+  // ---- a video YouTube will not play inside the app ----
+  let nocookieTry = {};
+  let deadTimer = 0;
+  let deadSkip = 0;
+  let autoSkip = false;
+  function nextCandidate(id) {
+    const i = items.findIndex((x) => x.id === id);
+    if (i >= 0) {
+      for (let k = i + 1; k < items.length; k += 1) if (items[k] && items[k].id && items[k].id !== id) return items[k];
+    }
+    const rel = (relList || []).filter((x) => x && x.id && x.id !== id);
+    return rel[0] || null;
+  }
+  function deadHide() {
+    clearTimeout(deadTimer);
+    deadTimer = 0;
+    const d = $('#dead');
+    if (d) d.classList.add('hidden');
+  }
+  function deadShow(v, code) {
+    const d = $('#dead');
+    if (!d) return;
+    const id = (v && v.id) || currentId;
+    // One retry on the cookie-less host: it plays where the main embed is refused by a consent wall
+    // or by blocked third-party cookies inside a WebView. If that fails too, say it in Arabic.
+    if (id && !nocookieTry[id] && (code === 101 || code === 150 || code === 2 || code === 5)) {
+      nocookieTry[id] = 1;
+      frame.src = embedUrl(id, '', true);
+      return;
+    }
+    let msg = 'الفيديو ده مش بيشتغل هنا دلوقتي.';
+    if (code === 100) msg = 'الفيديو ده مش موجود أو اتحذف من يوتيوب.';
+    else if (code === 101 || code === 150) msg = 'يوتيوب رافض يشغّل الفيديو ده جوه التطبيق. جرّبه في يوتيوب نفسه.';
+    else if (code === 2 || code === 5) msg = 'حصلت مشكلة في تشغيل الفيديو ده.';
+    $('#deadMsg').textContent = msg;
+    $('#deadUrl').textContent = 'youtube.com/watch?v=' + id;
+    d.classList.remove('hidden');
+    $('#deadOpen').onclick = () => {
+      clearTimeout(deadTimer);
+      deadTimer = 0;
+      openExternal('https://www.youtube.com/watch?v=' + encodeURIComponent(id));
+    };
+    // This player autoplays, so a dead video steps over to the next one instead of sitting there.
+    // Two in a row is the cap: a channel of blocked videos must not spin.
+    const nx = nextCandidate(id);
+    if (nx && deadSkip < 2) {
+      deadTimer = setTimeout(() => {
+        deadTimer = 0;
+        deadSkip += 1;
+        toast('بنعدّي: ' + String(nx.title || '').slice(0, 36));
+        autoSkip = true;
+        openVideo(nx.id, nx);
+      }, 3200);
+    }
+  }
   window.addEventListener('message', (e) => {
     if (!/youtube(-nocookie)?\.com$/.test(new URL(e.origin).hostname)) return;
     try {
@@ -1329,6 +1405,10 @@
           const nx = relList.find((x) => x.id !== currentId);
           if (nx) { toast('بعده: ' + (nx.title || '').slice(0, 40)); openVideo(nx.id, nx); }
         }
+      }
+      else if (d.event === 'onError') {
+        const known = items.find((x) => x.id === currentId) || histFind(currentId) || { id: currentId };
+        deadShow(known, d.info);
       }
       else if (d.event === 'infoDelivery' && d.info) {
         if (typeof d.info.playerState === 'number') playerState = d.info.playerState;
@@ -1412,14 +1492,16 @@
   let watching = false;
   function openVideo(id, v) {
     if (!id) return;
+    if (!autoSkip) deadSkip = 0;
+    autoSkip = false;
+    deadHide();
     playerState = -1;
     currentId = id;
     currentTime = 0;
     currentDur = 0;
     const saved = histFind(id);
     const resume = saved && saved.pos > 20 && (!saved.dur || saved.pos < saved.dur - 30) ? '&start=' + Math.round(saved.pos) : '';
-    frame.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id) +
-      '?autoplay=1&playsinline=1&rel=0&fs=0&enablejsapi=1' + resume + '&origin=' + encodeURIComponent(location.origin);
+    frame.src = embedUrl(id, resume, false);
     $('#watch').classList.remove('hidden');
     setFull(false);
     if (v) renderInfo(v); else $('#info').innerHTML = '<div class="muted">بجيب التفاصيل…</div>';
