@@ -736,7 +736,7 @@
     if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
   }
 
-  const APP_VER = '0.6.9';
+  const APP_VER = '0.7.1';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1012,7 +1012,14 @@
       '<p class="muted">' + (pl ? 'قائمة Kaser Tube History متصلة' : 'القائمة هتتعمل أول مزامنة') +
       ' · في الانتظار: ' + pending + ' · اتزامن: ' + synced().length + '</p>' +
       '<div class="row-actions"><button id="syncNow" class="btn">زامن دلوقتي</button>' +
-      '<button id="signOut" class="btn ghost">خروج</button></div>' + errBlock;
+      '<button id="signOut" class="btn ghost">خروج</button></div>' +
+      '<p class="muted">المشغّل جوه التطبيق مالوش جلسة يوتيوب، فممكن يطلب تسجيل دخول. سجّل مرة واحدة هنا وهيرجع التطبيق لوحده خلال دقيقتين.</p>' +
+      '<button id="ytSignIn" class="btn wide">تسجيل دخول يوتيوب للمشغّل</button>' + errBlock;
+    const ys = $('#ytSignIn');
+    if (ys) ys.onclick = async () => {
+      try { await invoke('yt_signin', { seconds: 150 }); }
+      catch (e) { toast('مش قادر أفتح صفحة تسجيل الدخول'); }
+    };
     const sn = $('#syncNow');
     if (sn) sn.onclick = () => { syncStop = 0; syncTick(); toast('بزامن…'); };
     const so = $('#signOut');
