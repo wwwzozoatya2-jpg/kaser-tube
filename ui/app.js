@@ -471,6 +471,7 @@
     fillChannelMeta();
   }
   async function feed(force) {
+    sheetHide();
     if (!invoke) { view.innerHTML = '<div class="err">\u0627\u0644\u062a\u0637\u0628\u064a\u0642 \u0644\u0627\u0632\u0645 \u064a\u0634\u062a\u063a\u0644 \u062f\u0627\u062e\u0644 Kaser Tube.</div>'; return; }
     const cont = continueWatching();
     const cached = force ? null : feedCache();
@@ -703,14 +704,20 @@
   }
 
   // ---- in-app confirm sheet (no browser dialogs) ----
+  function sheetHide() {
+    const sh = $('#sheet');
+    if (sh) sh.classList.add('hidden');
+    const ps = $('#psheet');
+    if (ps) ps.classList.add('hidden');
+  }
   function ask(msg, okLabel, onYes) {
     const sh = $('#sheet');
     if (!sh) return;
     $('#sheetMsg').textContent = msg;
     $('#sheetYes').textContent = okLabel || 'تم';
     sh.classList.remove('hidden');
-    $('#sheetNo').onclick = () => sh.classList.add('hidden');
-    $('#sheetYes').onclick = () => { sh.classList.add('hidden'); if (onYes) onYes(); };
+    $('#sheetNo').onclick = sheetHide;
+    $('#sheetYes').onclick = () => { sheetHide(); if (onYes) onYes(); };
   }
 
   // Long-press or the ⋮ on a card: get this channel out of the home feed for good.
@@ -736,7 +743,7 @@
     if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
   }
 
-  const APP_VER = '0.7.3';
+  const APP_VER = '0.7.4';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1027,6 +1034,7 @@
   }
 
   function setTab(t) {
+    sheetHide();
     tab = t;
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
     const ch = $('#chips');
@@ -1315,7 +1323,10 @@
   let currentDur = 0;
   let lastSave = 0;
   let vol = +(localStorage.getItem('kt_vol') || 100);
+  // A brightness drag used to persist and dim the whole app, feed included, until it looked like a
+  // broken screen. Below half it is now repaired at boot, and the dim only ever applies to the player.
   let bright = +(localStorage.getItem('kt_bright') || 1);
+  if (!(bright >= 0.5)) { bright = 1; try { localStorage.setItem('kt_bright', '1'); } catch (e) {} }
 
   function cmd(func, args) {
     try { frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: func, args: args || [] }), '*'); } catch (e) {}
@@ -1488,7 +1499,11 @@
     cmd('setVolume', [vol]);
   });
 
-  function applyBright() { $('#dim').style.opacity = String(Math.max(0, Math.min(0.85, 1 - bright))); }
+  function applyBright() {
+    const w = $('#watch');
+    const inPlayer = !!w && !w.classList.contains('hidden');
+    $('#dim').style.opacity = inPlayer ? String(Math.max(0, Math.min(0.5, 1 - bright))) : '0';
+  }
   applyBright();
 
   function hud(text) {
@@ -1540,7 +1555,7 @@
   }
   gesture($('#gl'), {
     start: () => bright,
-    set: (b, d) => { bright = Math.max(0.15, Math.min(1, b + d * 1.2)); localStorage.setItem('kt_bright', bright); applyBright(); hud('☀ ' + Math.round(bright * 100) + '%'); },
+    set: (b, d) => { bright = Math.max(0.5, Math.min(1, b + d * 1.2)); localStorage.setItem('kt_bright', bright); applyBright(); hud('☀ ' + Math.round(bright * 100) + '%'); },
   }, () => tapSide('l'));
   gesture($('#gr'), {
     start: () => vol,
@@ -1562,6 +1577,7 @@
     frame.src = embedUrl(id, resume, false);
     stallArm();
     $('#watch').classList.remove('hidden');
+    applyBright();
     setFull(false);
     if (v) renderInfo(v); else $('#info').innerHTML = '<div class="muted">بجيب التفاصيل…</div>';
     if (v) histTouch(v);
@@ -1754,6 +1770,8 @@
       if (currentTime >= 30) markWatched(currentId);
     }
     $('#watch').classList.add('hidden');
+    sheetHide();
+    applyBright();
     frame.src = 'about:blank';
     setFull(false);
     watching = false;
@@ -1772,8 +1790,8 @@
     $('#cc').classList.toggle('on', capOn);
     hud(capOn ? '\u0627\u0644\u062a\u0631\u062c\u0645\u0629 \u0634\u063a\u0627\u0644\u0629' : '\u0627\u0644\u062a\u0631\u062c\u0645\u0629 \u0645\u0642\u0641\u0648\u0644\u0629');
   };
-  $('#psheetClose').onclick = () => $('#psheet').classList.add('hidden');
-  $('#psheet').onclick = (e) => { if (e.target.id === 'psheet') $('#psheet').classList.add('hidden'); };
+  $('#psheetClose').onclick = sheetHide;
+  $('#psheet').onclick = (e) => { if (e.target.id === 'psheet') sheetHide(); };
   $('#back').onclick = () => {
     if ($('#watch').classList.contains('full')) { setFull(false); return; }
     if (watching) history.back(); else closeVideo();
@@ -1813,7 +1831,9 @@
 
   // Boot: check the account quietly, then push anything waiting.
   const sheetEl = $('#sheet');
-  if (sheetEl) sheetEl.onclick = (e) => { if (e.target.id === 'sheet') sheetEl.classList.add('hidden'); };
+  if (sheetEl) sheetEl.onclick = (e) => { if (e.target.id === 'sheet') sheetHide(); };
+  window.addEventListener('popstate', sheetHide);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { sheetHide(); applyBright(); } });
   if (invoke) {
     // The native sign-in hands us a short-lived access token, so ask the plugin for a silent
     // renewal before deciding he is signed out. Without this the app quietly drops to signed out
