@@ -736,7 +736,7 @@
     if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
   }
 
-  const APP_VER = '0.6.7';
+  const APP_VER = '0.6.8';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1381,12 +1381,25 @@
     else if (code === 101 || code === 150) msg = 'يوتيوب رافض يشغّل الفيديو ده جوه التطبيق. جرّبه في يوتيوب نفسه.';
     else if (code === 2 || code === 5) msg = 'حصلت مشكلة في تشغيل الفيديو ده.';
     $('#deadMsg').textContent = msg;
+    // The embed can also come back as YouTube's bot check ("Sign in to confirm you're not a bot"),
+    // which fires no player error at all: the player simply never starts. The app has no signed-in
+    // YouTube session in its WebView, so the only working exit is YouTube itself, where he is signed in.
+    const bot = $('#deadBot');
+    const known = !!(v && v.title) && code !== 100;
+    if (bot) {
+      bot.textContent = known ? 'يوتيوب طالب تسجيل دخول (Sign in to confirm you\u2019re not a bot)، والتطبيق مش مسجّل دخول فيه. اضغط الزرار تحت والفيديو هيتشغّل في المتصفح.' : '';
+      bot.style.display = known ? '' : 'none';
+    }
+    const msgEl = $('#deadMsg');
+    if (msgEl) msgEl.style.display = known ? 'none' : '';
+    const urlEl = $('#deadUrl');
+    if (urlEl) urlEl.style.display = known ? 'none' : '';
     // We only get here after the API already returned this video with a title, so the video itself
     // exists: what failed is the network path to the player. A VPN is the usual reason.
     const vpn = $('#deadVpn');
     if (vpn) {
       vpn.textContent = (code === 100 || !(v && v.title)) ? '' :
-        'الفيديو نفسه موجود على يوتيوب، فالمشكلة في الشبكة. لو VPN شغال: اطفيه، أو اعمل استثناء للتطبيق في إعدادات الـ VPN (Split tunneling) وجرّب تاني.';
+        'ولو عندك VPN شغال: اطفيه أو استثنِ التطبيق منه (Split tunneling) وجرّب تاني.';
     }
     $('#deadUrl').textContent = 'youtube.com/watch?v=' + id;
     d.classList.remove('hidden');
