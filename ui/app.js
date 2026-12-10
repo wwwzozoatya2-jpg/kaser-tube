@@ -736,7 +736,7 @@
     if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
   }
 
-  const APP_VER = '0.7.2';
+  const APP_VER = '0.7.3';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1359,6 +1359,35 @@
     const rel = (relList || []).filter((x) => x && x.id && x.id !== id);
     return rel[0] || null;
   }
+  // A player that loads and then never starts is what YouTube's bot check looks like from here: no
+  // error event ever arrives. Ten seconds of silence is enough to offer the way out without covering
+  // the video, which still shows YouTube's own page and its own Sign in button.
+  let stallTimer = 0;
+  function stallHide() {
+    clearTimeout(stallTimer);
+    stallTimer = 0;
+    const s = $('#stall');
+    if (s) s.classList.add('hidden');
+  }
+  function stallArm() {
+    stallHide();
+    stallTimer = setTimeout(() => {
+      stallTimer = 0;
+      const d = $('#dead');
+      if (d && !d.classList.contains('hidden')) return;
+      if (playerState === 1) return;
+      if (document.hidden) return;
+      const s = $('#stall');
+      if (s) s.classList.remove('hidden');
+    }, 10000);
+  }
+  function watchUrl(id) { return 'https://www.youtube.com/watch?v=' + encodeURIComponent(id || currentId || ''); }
+  function openInYouTube() { openExternal(watchUrl(currentId)); }
+  const ytBtn = $('#ytopen');
+  if (ytBtn) ytBtn.onclick = openInYouTube;
+  const stallBar = $('#stall');
+  if (stallBar) stallBar.onclick = openInYouTube;
+
   function deadHide() {
     clearTimeout(deadTimer);
     deadTimer = 0;
@@ -1366,6 +1395,7 @@
     if (d) d.classList.add('hidden');
   }
   function deadShow(v, code) {
+    stallHide();
     const d = $('#dead');
     if (!d) return;
     const id = (v && v.id) || currentId;
@@ -1428,6 +1458,7 @@
       const d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
       if (d.event === 'onStateChange') {
         playerState = d.info;
+        if (d.info === 1 || d.info === 3) stallHide();
         if (d.info === 0 && relList && relList.length) {
           const nx = relList.find((x) => x.id !== currentId);
           if (nx) { toast('بعده: ' + (nx.title || '').slice(0, 40)); openVideo(nx.id, nx); }
@@ -1529,6 +1560,7 @@
     const saved = histFind(id);
     const resume = saved && saved.pos > 20 && (!saved.dur || saved.pos < saved.dur - 30) ? '&start=' + Math.round(saved.pos) : '';
     frame.src = embedUrl(id, resume, false);
+    stallArm();
     $('#watch').classList.remove('hidden');
     setFull(false);
     if (v) renderInfo(v); else $('#info').innerHTML = '<div class="muted">بجيب التفاصيل…</div>';

@@ -184,8 +184,13 @@ details.acc[open]>summary::after{transform:rotate(-90deg)}
 /* v0.6.2: player control row */
 #cc{position:absolute;top:4px;left:88px;z-index:6;width:38px;height:38px;border-radius:19px;border:0;background:rgba(0,0,0,.5);color:#fff;font-size:12.5px;font-weight:700;font-family:inherit;padding:0;letter-spacing:.5px}
 #cc.on{background:var(--red);color:#fff}
-#back,#fs,#cc,#pset{transition:opacity .18s}
-#player.hidebar #back,#player.hidebar #fs,#player.hidebar #cc,#player.hidebar #pset{opacity:0;pointer-events:none}
+#back,#fs,#cc,#pset,#ytopen{transition:opacity .18s}
+#ytopen{position:absolute;top:4px;left:130px;z-index:6;height:38px;border-radius:19px;border:0;background:rgba(229,57,53,.9);color:#fff;font-size:11.5px;font-weight:700;font-family:inherit;padding:0 11px;letter-spacing:.2px}
+#stall{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1b1f23;border-bottom:1px solid #2a2f34;color:#ffd166;font-size:11.5px;line-height:1.5;padding:8px 12px}
+#stall b{color:#fff;font-size:11.5px;white-space:nowrap}
+#stall.hidden{display:none}
+
+#player.hidebar #back,#player.hidebar #fs,#player.hidebar #cc,#player.hidebar #pset,#player.hidebar #ytopen{opacity:0;pointer-events:none}
 
 /* pull to refresh */
 #ptr{position:fixed;top:calc(112px + env(safe-area-inset-top));left:50%;width:38px;height:38px;border-radius:19px;background:#1c2024;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;z-index:60;opacity:0;pointer-events:none;transform:translate(-50%,-46px);transition:opacity .14s ease}
