@@ -736,7 +736,7 @@
     if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
   }
 
-  const APP_VER = '0.6.6';
+  const APP_VER = '0.6.7';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1333,15 +1333,20 @@
 
   // The embed URL is v0.5.0's, character for character: that is the build where playback worked.
   // The cookie-less host is used only as a retry when the normal embed reports it cannot play.
-  function embedUrl(id, resume, nocookie) {
-    const base = nocookie ? 'https://www.youtube-nocookie.com/embed/' : 'https://www.youtube.com/embed/';
+  // Three ways to ask YouTube for the same video, in order: the v0.5.0 URL, the cookie-less host,
+  // then the plain embed with no JS API and no origin parameter. Only if all three fail do we
+  // tell him in Arabic.
+  function embedUrl(id, resume, mode) {
+    const m = mode || 0;
+    const base = m === 1 ? 'https://www.youtube-nocookie.com/embed/' : 'https://www.youtube.com/embed/';
+    if (m === 2) return base + encodeURIComponent(id) + '?autoplay=1&playsinline=1&rel=0' + (resume || '');
     return base + encodeURIComponent(id) +
       '?autoplay=1&playsinline=1&rel=0&enablejsapi=1' + (resume || '') +
       '&origin=' + encodeURIComponent(location.origin);
   }
 
   // ---- a video YouTube will not play inside the app ----
-  let nocookieTry = {};
+  let tryStage = {};
   let deadTimer = 0;
   let deadSkip = 0;
   let autoSkip = false;
@@ -1365,9 +1370,10 @@
     const id = (v && v.id) || currentId;
     // One retry on the cookie-less host: it plays where the main embed is refused by a consent wall
     // or by blocked third-party cookies inside a WebView. If that fails too, say it in Arabic.
-    if (id && !nocookieTry[id] && (code === 101 || code === 150 || code === 2 || code === 5)) {
-      nocookieTry[id] = 1;
-      frame.src = embedUrl(id, '', true);
+    const stage = tryStage[id] || 0;
+    if (id && stage < 2 && (code === 101 || code === 150 || code === 2 || code === 5)) {
+      tryStage[id] = stage + 1;
+      frame.src = embedUrl(id, '', tryStage[id]);
       return;
     }
     let msg = 'الفيديو ده مش بيشتغل هنا دلوقتي.';
@@ -1499,7 +1505,7 @@
   let watching = false;
   function openVideo(id, v) {
     if (!id) return;
-    if (!autoSkip) deadSkip = 0;
+    if (!autoSkip) { deadSkip = 0; tryStage[id] = 0; }
     autoSkip = false;
     deadHide();
     playerState = -1;
