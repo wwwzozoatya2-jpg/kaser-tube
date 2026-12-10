@@ -736,7 +736,7 @@
     if (b) b.onclick = () => { unhideAll(); renderHiddenBox(); toast('رجعت كل القنوات'); };
   }
 
-  const APP_VER = '0.6.5';
+  const APP_VER = '0.6.6';
   const COUNTRIES = [['EG', 'مصر'], ['SA', 'السعودية'], ['AE', 'الإمارات'], ['MA', 'المغرب'], ['DZ', 'الجزائر'],
     ['TN', 'تونس'], ['LY', 'ليبيا'], ['SD', 'السودان'], ['JO', 'الأردن'], ['KW', 'الكويت'], ['QA', 'قطر'],
     ['BH', 'البحرين'], ['OM', 'عمان'], ['LB', 'لبنان'], ['IQ', 'العراق'], ['PS', 'فلسطين'], ['YE', 'اليمن'],
@@ -1375,6 +1375,13 @@
     else if (code === 101 || code === 150) msg = 'يوتيوب رافض يشغّل الفيديو ده جوه التطبيق. جرّبه في يوتيوب نفسه.';
     else if (code === 2 || code === 5) msg = 'حصلت مشكلة في تشغيل الفيديو ده.';
     $('#deadMsg').textContent = msg;
+    // We only get here after the API already returned this video with a title, so the video itself
+    // exists: what failed is the network path to the player. A VPN is the usual reason.
+    const vpn = $('#deadVpn');
+    if (vpn) {
+      vpn.textContent = (code === 100 || !(v && v.title)) ? '' :
+        'الفيديو نفسه موجود على يوتيوب، فالمشكلة في الشبكة. لو VPN شغال: اطفيه، أو اعمل استثناء للتطبيق في إعدادات الـ VPN (Split tunneling) وجرّب تاني.';
+    }
     $('#deadUrl').textContent = 'youtube.com/watch?v=' + id;
     d.classList.remove('hidden');
     $('#deadOpen').onclick = () => {

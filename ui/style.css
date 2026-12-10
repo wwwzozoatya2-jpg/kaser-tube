@@ -197,6 +197,7 @@ details.acc[open]>summary::after{transform:rotate(-90deg)}
 /* video that will not play outside YouTube */
 #dead{position:absolute;inset:0;z-index:3;background:#0b0d0f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:22px;text-align:center}
 #dead p{margin:0;font-size:14px;line-height:1.75;color:var(--txt);max-width:280px}
+#dead #deadVpn{margin:0;font-size:12.5px;color:#ffd166;max-width:300px;line-height:1.75}
 #dead #deadUrl{margin-top:2px;font-size:11.5px;color:var(--dim);direction:ltr;word-break:break-all;-webkit-user-select:text;user-select:text}
 #dead .btn{background:var(--red);color:#fff;border:0;border-radius:12px;padding:11px 20px;font-size:14px;font-weight:700;font-family:inherit}
 .noemb{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.82);color:#ffd166;font-size:11px;padding:3px 7px;border-radius:6px}
