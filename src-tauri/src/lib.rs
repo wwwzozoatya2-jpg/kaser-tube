@@ -791,10 +791,35 @@ async fn rate_video(
     Ok(json!({ "ok": true }))
 }
 
+/// Google's own YouTube sign-in, opened in the app's WebView so the WebView ends up holding a real
+/// youtube.com session and the embed stops asking for one. The app has a single WebView, so this
+/// leaves the app page: a timer brings it back on its own, and the app reloads with the cookie jar
+/// the sign-in just filled. Nothing here can leave the screen blank, because the timer always fires.
+#[tauri::command]
+async fn yt_signin(app: tauri::AppHandle, seconds: u64) -> Result<String, String> {
+    let w = app
+        .get_webview_window("main")
+        .ok_or_else(|| "no main window".to_string())?;
+    let home = w.url().map_err(|e| e.to_string())?;
+    let target = tauri::Url::parse(
+        "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F",
+    )
+    .map_err(|e| e.to_string())?;
+    w.navigate(target).map_err(|e| e.to_string())?;
+    let back = w.clone();
+    let wait = seconds.clamp(30, 600);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(wait));
+        let _ = back.navigate(home);
+    });
+    Ok(format!("away for {}s", wait))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_google_auth::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             trending,
             search,
@@ -816,7 +841,8 @@ pub fn run() {
             subs_list,
             subs_add,
             subs_remove,
-            rate_video
+            rate_video,
+            yt_signin
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kaser Tube");
